@@ -38,6 +38,14 @@ Hay dos caras que comparten el mismo proceso Node:
 8. **Envío** (`sendParts`). Cada parte se envía con un tiempo de "escribiendo…" aleatorio (`typing`). Si `dryRun` está activo, solo se registra en el log.
 9. **Seguimiento**. Al terminar, `followUps.arm` programa un seguimiento. Si la otra persona no contesta, el scheduler puede escribir de nuevo, hasta `maxAttempts` veces, respetando `quietHours`.
 
+## Estilo por contacto
+
+El estilo general vive en `data/style-*.json`. Cada contacto puede tener **su propio estilo**, entrenado con el chat exportado con esa persona (pestaña Entrenamiento → "Entrenar para"), en `data/contacts/<número>/` con los mismos archivos más `notes.md` ("Cómo le hablo", texto libre que se edita en Contactos).
+
+`createStyleRegistry` (`adapters/style-files.js`) resuelve qué usar: `load(número)` devuelve el estilo del contacto si tiene uno propio y si no el general, siempre con el "Datos sobre vos" general y las notas del contacto. `conversation.js` pasa `{ contact: número }` a `respond`, y el simulador acepta `contact` para probar el estilo de un contacto. "Volver al estilo general" borra los archivos de estilo del contacto y conserva sus notas.
+
+No es fine-tuning: entrenar es procesar el .txt localmente (sin llamadas al modelo) y el prompt tiene el mismo tamaño con estilo propio o general, así que el costo por mensaje no cambia.
+
 ## Desconocidos
 
 Quien escribe sin estar en `contacts` ni en la agenda del teléfono cae en la bandeja (`unknown-service.js` + `unknown-inbox.js`, persistida en `data/unknown-inbox.json`, con los últimos 10 mensajes). No se le contesta nada hasta que el dueño decide en la pestaña **Desconocidos**:
@@ -63,7 +71,7 @@ El **asistente de bienvenida** no usa el corpus del chat exportado: su prompt sa
 | `conversation.js` | Núcleo independiente de la plataforma: lote de mensajes, temas sensibles, respuesta, envío, seguimientos y pausas. Define los puertos `Messenger` y `HistoryStore`. |
 | `adapters/whatsapp.js` | Adaptador de WhatsApp (Baileys): conexión, reconexión, traducción de mensajes entrantes y envío. |
 | `adapters/history-file.js` | Adaptador de historial en `data/history.json`. |
-| `adapters/style-files.js` | Adaptador del estilo entrenado: perfil, corpus, léxico y "Datos sobre vos" en `data/`. Implementa el `load` del responder. |
+| `adapters/style-files.js` | Adaptador del estilo entrenado: perfil, corpus, léxico y "Datos sobre vos" en `data/`, y estilos propios por contacto en `data/contacts/<número>/` (`createStyleRegistry`). Implementa el `load(contact)` del responder. |
 | `adapters/greeter-file.js` | Adaptador de las instrucciones y reglas del asistente de bienvenida (`data/greeter.json`). |
 | `adapters/unknown-inbox-file.js` | Adaptador de la bandeja de desconocidos (`data/unknown-inbox.json`). |
 | `config.js` | Carga, fusión con valores por defecto y guardado de `data/config.json`. |

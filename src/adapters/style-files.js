@@ -66,3 +66,55 @@ export function createStyleFiles({ dir = "data", allowlist = { list: () => [] } 
     writeAbout: (text) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(ABOUT, text || ""); },
   };
 }
+
+/**
+ * Estilos por contacto: cada contacto puede tener su propio estilo entrenado en `<dir>/contacts/<número>/`
+ * (mismos archivos que el general + `notes.md` con cómo le hablás). Sin estilo propio, usa el general.
+ * "Datos sobre vos" y las palabras permitidas son siempre los generales.
+ * @param {{ dir?: string, allowlist?: { list: () => string[] } }} opts
+ */
+export function createStyleRegistry({ dir = "data", allowlist = { list: () => [] } } = {}) {
+  const general = createStyleFiles({ dir, allowlist });
+  const contactsDir = path.join(dir, "contacts");
+  // Solo dígitos: el número arma una ruta en disco.
+  const safe = (number) => {
+    const n = String(number ?? "");
+    if (!/^\d+$/.test(n)) throw new Error("Número de contacto inválido");
+    return n;
+  };
+  const dirOf = (number) => path.join(contactsDir, safe(number));
+  const stores = new Map();
+  const forContact = (number) => {
+    const n = safe(number);
+    if (!stores.has(n)) stores.set(n, createStyleFiles({ dir: dirOf(n), allowlist }));
+    return stores.get(n);
+  };
+  const notesFile = (number) => path.join(dirOf(number), "notes.md");
+  const readNotes = (number) => {
+    if (!number) return "";
+    const f = notesFile(number);
+    return fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "";
+  };
+  const hasOwnStyle = (number) => !!number && !!forContact(number).loadProfile();
+
+  return {
+    general,
+    forContact,
+    hasOwnStyle,
+    readNotes,
+    writeNotes(number, text) {
+      fs.mkdirSync(dirOf(number), { recursive: true });
+      fs.writeFileSync(notesFile(number), text || "");
+    },
+    /** Borra el estilo propio (conserva las notas): el contacto vuelve a usar el general. */
+    deleteContactStyle(number) {
+      for (const f of ["style-profile.json", "style-corpus.json", "style-lexicon.json"]) fs.rmSync(path.join(dirOf(number), f), { force: true });
+    },
+    /** @returns {StyleData & { notes: string, ownStyle: boolean }} */
+    load(number) {
+      const own = hasOwnStyle(number);
+      const base = (own ? forContact(number) : general).load();
+      return { ...base, about: general.readAbout(), notes: readNotes(number), ownStyle: own };
+    },
+  };
+}

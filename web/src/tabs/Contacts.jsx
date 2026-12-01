@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import ContactStyle from '../components/ContactStyle'
 import { api } from '../api'
 import { cleanNumber, isValidNumber } from '../lib/phone'
 
@@ -59,6 +60,7 @@ export default function Contacts({ s, save, notify }) {
             <h2>{c.name || c.number}</h2>
             <p className="hint" style={{ margin: 0 }}>{c.number}{c.paused ? ' · en pausa' : ''}</p>
             {checks[c.number] && <p className={'hint check ' + checks[c.number].cls} style={{ margin: '4px 0 0' }}>{checks[c.number].text}</p>}
+            <ContactStyle number={c.number} style={s.contactStyles?.[c.number]} notify={notify} />
           </div>
           <div className="row" style={{ margin: 0 }}>
             <button onClick={() => verify(c.number)} disabled={!connected || checking === c.number} title={connected ? '' : 'Conectá WhatsApp primero'}>Verificar</button>

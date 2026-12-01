@@ -2,6 +2,9 @@ import { Router } from "express";
 import { simulateTurn, simulateFollowUp, InvalidSimulationInput } from "../simulator.js";
 
 // deps: { getConfig, respond } (se conectan en server.js).
+// `contact` (opcional): número del contacto cuyo estilo se prueba; sin él, el estilo general.
+const contactOf = (c) => (typeof c === "string" && /^\d+$/.test(c) ? c : undefined);
+
 export function createSimulateRouter(deps) {
   const router = Router();
 
@@ -13,8 +16,8 @@ export function createSimulateRouter(deps) {
     }
   };
 
-  router.post("/", handler(({ messages }) => simulateTurn(messages, deps)));
-  router.post("/follow-up", handler(({ messages, attempt }) => simulateFollowUp(messages, attempt, deps)));
+  router.post("/", handler(({ messages, contact }) => simulateTurn(messages, deps, contactOf(contact))));
+  router.post("/follow-up", handler(({ messages, attempt, contact }) => simulateFollowUp(messages, attempt, deps, contactOf(contact))));
 
   return router;
 }

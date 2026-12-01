@@ -127,3 +127,24 @@ test("el prompt incluye el bloque de hora y la regla de coherencia horaria", () 
   assert.match(p, /22:05 \(noche\)/);
   assert.match(p, /de noche no digas que te acabás de levantar/);
 });
+
+test("respond pide el estilo del contacto y el prompt incluye cómo le hablás", async () => {
+  const asked = [];
+  let system = "";
+  const deps = {
+    getConfig: () => ({ provider: {}, guard: { enabled: false } }),
+    load: (contact) => { asked.push(contact); return { about: "", profile: null, corpus, lexicon, notes: "es mi jefe: formal y sin emojis", ownStyle: true }; },
+    random: () => 0.5,
+    chat: async (_p, s) => { system = s; return "hola"; },
+  };
+  await respond(history, { contact: "5491100000000" }, deps);
+  assert.deepEqual(asked, ["5491100000000"]);
+  assert.match(system, /Cómo le hablás a esta persona[^\n]*\nes mi jefe: formal y sin emojis/);
+  assert.match(system, /charlas anteriores con ESTA persona/);
+});
+
+test("sin notas ni estilo propio el prompt no cambia", () => {
+  const p = buildSystemPrompt({ corpus, lexicon, history });
+  assert.doesNotMatch(p, /Cómo le hablás a esta persona/);
+  assert.doesNotMatch(p, /ESTA persona/);
+});

@@ -48,7 +48,7 @@ export function createConversationService({
   updateConfig,
   history,           // HistoryStore
   messenger,         // Messenger
-  respond,           // async (history, opts) => { parts, blocked }
+  respond,           // async (history, { contact, ...opts }) => { parts, blocked }
   log = () => {},    // (kind, text, contact?, words?)
   onUnknown,         // (IncomingMessage) => void: mensaje (tuyo o de la otra persona) en un chat que no está en Contactos
   onChange = () => {},
@@ -127,7 +127,7 @@ export function createConversationService({
     h.push({ role: "user", content: formatIncoming(texts) });
     const topic = findSensitiveTopic(joined, cfg.sensitiveTopics);
     if (topic) return pauseForTopic(number, contact, topic, joined, cfg);
-    const { parts, blocked } = await respond(h.slice(-CONTEXT_MESSAGES), { incomingCount: msgs.length });
+    const { parts, blocked } = await respond(h.slice(-CONTEXT_MESSAGES), { incomingCount: msgs.length, contact: number });
     if (blocked) return log("alert", `Respuesta bloqueada: usó palabras que no usás (${blocked.join(", ")}). Contestá vos.`, number, blocked);
     if (!parts.length) return log("error", "El modelo no devolvió texto", number);
     recordReply(number, parts);
@@ -139,7 +139,7 @@ export function createConversationService({
   // Mensaje espontáneo cuando el contacto dejó de contestar.
   async function sendFollowUp(number, info) {
     const address = addresses.get(number) || messenger.addressFor(number);
-    const { parts, blocked } = await respond(history.get(number).slice(-CONTEXT_MESSAGES), { followUp: info });
+    const { parts, blocked } = await respond(history.get(number).slice(-CONTEXT_MESSAGES), { followUp: info, contact: number });
     if (blocked) throw Object.assign(new Error(`Seguimiento bloqueado: usó palabras que no usás (${blocked.join(", ")})`), { words: blocked });
     if (!parts.length) throw new Error("El modelo no devolvió texto");
     recordReply(number, parts);

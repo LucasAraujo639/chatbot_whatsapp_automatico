@@ -20,7 +20,7 @@ const shuffle = (arr, rng) => arr.map((v) => [rng(), v]).sort((a, b) => a[0] - b
 const asExample = (me) => me.join("\n---\n");
 
 // Prompt puro (sin I/O) para poder testearlo. Las reglas van al final, donde más pesan para un modelo chico.
-export function buildSystemPrompt({ name = DEFAULT_OWNER_NAME, about = "", profile = null, corpus = null, lexicon = null, allowlist = [], history = [], burstTarget = null, timeContext = "", rng = Math.random }) {
+export function buildSystemPrompt({ name = DEFAULT_OWNER_NAME, about = "", notes = "", ownStyle = false, profile = null, corpus = null, lexicon = null, allowlist = [], history = [], burstTarget = null, timeContext = "", rng = Math.random }) {
   const incoming = lastUserText(history);
   const intent = incoming ? detectIntent(incoming) : null;
 
@@ -49,9 +49,9 @@ ${lexicon?.top?.length ? `\nVocabulario real de ${name} (palabras y apodos que u
 Datos sobre ${name}:
 ${about}
 
-Ejemplos reales de situaciones parecidas (otra persona → ${name}). Son de otras charlas: copiá solo el tono y la forma, nunca lo que cuentan:
+${ownStyle ? `Ejemplos reales de charlas anteriores con ESTA persona (esta persona → ${name}). Así le hablás: copiá el tono, los apodos y la forma, pero nunca repitas lo que cuentan (pasó en otro momento):` : `Ejemplos reales de situaciones parecidas (otra persona → ${name}). Son de otras charlas: copiá solo el tono y la forma, nunca lo que cuentan:`}
 ${examples}
-${intentBlock}
+${intentBlock}${notes.trim() ? `\nCómo le hablás a esta persona (respetalo siempre):\n${notes.trim()}\n` : ""}
 ${timeContext ? `${timeContext}\n` : ""}REGLAS (en orden de prioridad):
 1. Respondé SOLO a lo que la otra persona dijo en sus últimos mensajes y seguí el hilo de la charla. Prohibido introducir temas, planes, personas, lugares o hechos nuevos que no hayan aparecido en la conversación.
 2. Hacé una pregunta solo si continúa exactamente el mismo tema; si no, no preguntes.
@@ -90,7 +90,7 @@ const greetingCorrection = (bad, hour) =>
  * @typedef {object} ResponderDeps
  * @property {() => object} getConfig
  * @property {(provider: object, system: string, messages: Array<{ role: string, content: string }>) => Promise<string>} chat  El modelo.
- * @property {() => import("./adapters/style-files.js").StyleData} load  Estilo entrenado y "Datos sobre vos".
+ * @property {(contact?: string) => import("./adapters/style-files.js").StyleData & { notes?: string, ownStyle?: boolean }} load  Estilo entrenado (el del contacto si tiene uno propio), "Datos sobre vos" y notas del contacto.
  * @property {() => number} [random]
  * @property {() => number} [now]
  */
@@ -103,9 +103,9 @@ const greetingCorrection = (bad, hour) =>
  *  - flagged: palabras ajenas detectadas (aunque se hayan corregido): la UI ofrece agregarlas a las permitidas.
  */
 /** @param {ResponderDeps} deps */
-export async function respond(history, { followUp, incomingCount = 0 } = {}, deps) {
+export async function respond(history, { followUp, incomingCount = 0, contact } = {}, deps) {
   const cfg = deps.getConfig();
-  const data = deps.load();
+  const data = deps.load(contact);
   const random = deps.random ?? Math.random;
   const burstTarget = pickBurstSize(cfg.burst, random);
   const name = ownerNameOf(cfg, data.profile);
@@ -114,7 +114,7 @@ export async function respond(history, { followUp, incomingCount = 0 } = {}, dep
   const system = buildSystemPrompt({ ...data, name, history, burstTarget, timeContext: timeBlock(nowMs, cfg.timezone), rng: random });
   const base = followUp ? [...history, { role: "user", content: followUpInstruction(followUp) }] : history;
   const guardOn = cfg.guard?.enabled && data.lexicon?.words;
-  const allowed = wordSet(data.about, ...(data.allowlist ?? []), ...history.slice(-10).map((m) => stripMarkers(m.content)));
+  const allowed = wordSet(data.about, data.notes ?? "", ...(data.allowlist ?? []), ...history.slice(-10).map((m) => stripMarkers(m.content)));
   const notes = [];
   const flagged = new Set(); // todas las palabras ajenas detectadas, para ofrecer "Permitir"
 

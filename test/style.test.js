@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseText, participants, buildExamples, statsOf, buildCorpus, buildProfile } from "../src/style.js";
-import { createStyleFiles } from "../src/adapters/style-files.js";
+import { createStyleFiles, createStyleRegistry } from "../src/adapters/style-files.js";
 
 const msg = (who, text) => ({ who, text });
 
@@ -106,4 +106,36 @@ test("style-files guarda y relee Datos sobre vos, y load() junta todo", () => {
 test("parseText quita la marca de mensaje editado (inglés y español)", () => {
   const raw = "12/05/2024, 10:00 - Yo: Mala <This message was edited>\n12/05/2024, 10:01 - Yo: hola <Se editó este mensaje.>";
   assert.deepEqual(parseText(raw).map((m) => m.text), ["Mala", "hola"]);
+});
+
+test("registro de estilos: sin estilo propio usa el general; con estilo propio, el suyo; borrar vuelve al general", () => {
+  const styles = createStyleRegistry({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "styles-")) });
+  styles.general.saveProfile(buildProfile([msg("Ana", "hola"), msg("Lucas", "buenas")], "Lucas"));
+  styles.general.writeAbout("estudio sistemas");
+  const NUM = "5491100000000";
+
+  let data = styles.load(NUM);
+  assert.equal(data.ownStyle, false);
+  assert.equal(data.corpus[0].me[0], "buenas");
+  assert.equal(data.notes, "");
+
+  styles.forContact(NUM).saveProfile(buildProfile([msg("Jefe", "hola"), msg("Lucas", "buen día, cómo está?")], "Lucas"));
+  styles.writeNotes(NUM, "formal");
+  data = styles.load(NUM);
+  assert.equal(data.ownStyle, true);
+  assert.equal(data.corpus[0].me[0], "buen día, cómo está?");
+  assert.equal(data.about, "estudio sistemas"); // Datos sobre vos es uno solo
+  assert.equal(data.notes, "formal");
+  assert.equal(styles.load("5491199999999").ownStyle, false); // otros contactos no se ven afectados
+  assert.equal(styles.load().ownStyle, false);                 // sin contacto: general
+
+  styles.deleteContactStyle(NUM);
+  assert.equal(styles.load(NUM).ownStyle, false);
+  assert.equal(styles.readNotes(NUM), "formal"); // las notas se conservan
+});
+
+test("registro de estilos: el número solo puede tener dígitos (no arma rutas fuera de data/)", () => {
+  const styles = createStyleRegistry({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "styles-")) });
+  assert.throws(() => styles.writeNotes("../../x", "hola"), /inválido/);
+  assert.throws(() => styles.forContact("../.."), /inválido/);
 });

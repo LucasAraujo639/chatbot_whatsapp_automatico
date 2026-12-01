@@ -64,6 +64,7 @@ test("junta los mensajes del contacto, pide la respuesta y la envía con 'escrib
   assert.equal(s.respondCalls.length, 1);
   assert.deepEqual(s.respondCalls[0].history, [{ role: "user", content: "[1] hola\n[2] estás?" }]);
   assert.equal(s.respondCalls[0].opts.incomingCount, 2);
+  assert.equal(s.respondCalls[0].opts.contact, NUMBER); // para usar el estilo propio del contacto
   assert.deepEqual(s.sent, [{ address: "chat-1", text: "hola", quoted: { id: "estás?" } }]);
   assert.equal(s.typing.length, 1);
   assert.deepEqual(s.store[NUMBER].at(-1), { role: "assistant", content: "hola" });
@@ -142,6 +143,7 @@ test("si el contacto no contesta, el seguimiento le escribe a la misma direcció
   s.advance(20 * 60_000);
   await s.fire();               // seguimiento
   assert.equal(s.respondCalls.at(-1).opts.followUp.attempt, 0);
+  assert.equal(s.respondCalls.at(-1).opts.contact, NUMBER);
   assert.equal(s.sent.at(-1).address, "chat-1");
 });
 

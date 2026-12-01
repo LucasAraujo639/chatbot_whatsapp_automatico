@@ -7,6 +7,7 @@ export default function Training({ s, notify }) {
   const [me, setMe] = useState('')
   const [about, setAbout] = useState('')
   const [lastN, setLastN] = useState(10000)
+  const [contact, setContact] = useState('') // '' = estilo general
 
   useEffect(() => { api('/about').then((r) => setAbout(r.text)) }, [])
 
@@ -20,20 +21,33 @@ export default function Training({ s, notify }) {
     if (!p.length) notify('No pude leer mensajes en ese archivo')
   }
   const train = async () => {
-    try { await api('/style/import', 'POST', { text, me, lastN }); notify('Estilo entrenado'); setText(''); setPeople([]) } catch (e) { notify(e.message) }
+    try {
+      await api('/style/import', 'POST', { text, me, lastN, contact: contact || undefined })
+      notify(contact ? 'Estilo entrenado para ' + nameOf(contact) : 'Estilo general entrenado')
+      setText(''); setPeople([])
+    } catch (e) { notify(e.message) }
   }
 
+  const contacts = s.config.contacts
+  const nameOf = (n) => contacts.find((c) => c.number === n)?.name || n
   const p = s.profile
   return (
     <>
       <div className="card">
         <h2>Importar chat exportado de WhatsApp</h2>
         <p className="hint">En WhatsApp: abrí un chat → ⋮ → Más → Exportar chat → Sin multimedia, y subí el .txt. Elegí cuál de los participantes sos vos.</p>
+        <p className="hint">Podés entrenar un estilo <b>general</b> (para todos) o uno <b>propio para un contacto</b>: subí el chat con esa persona y elegila abajo. Así el bot le habla a cada uno como le hablás vos. Los contactos sin estilo propio usan el general.</p>
         <input type="file" accept=".txt,text/plain" onChange={onFile} />
         {people.length > 0 && (
           <div className="row" style={{ marginTop: 12 }}>
             <label className="f">¿Quién sos vos?
               <select value={me} onChange={(e) => setMe(e.target.value)}>{people.map((x) => <option key={x.name} value={x.name}>{x.name} ({x.count} mensajes)</option>)}</select>
+            </label>
+            <label className="f">Entrenar para
+              <select value={contact} onChange={(e) => setContact(e.target.value)}>
+                <option value="">Todos (estilo general)</option>
+                {contacts.map((c) => <option key={c.number} value={c.number}>{c.name || c.number}{s.contactStyles?.[c.number] ? ' (reemplaza su estilo propio)' : ''}</option>)}
+              </select>
             </label>
             <label className="f" style={{ maxWidth: 220 }}>Usar solo los últimos N mensajes
               <input type="number" min="100" step="500" value={lastN} onChange={(e) => setLastN(Number(e.target.value))} />
@@ -41,7 +55,7 @@ export default function Training({ s, notify }) {
             <button className="primary" onClick={train}>Entrenar</button>
           </div>
         )}
-        {p?.stats && <p className="hint" style={{ marginTop: 12 }}>Entrenado como <b>{p.me}</b>: {p.stats.count} mensajes, largo medio {p.stats.avgLen} caracteres, {p.stats.lowercasePct}% en minúscula, emojis: {p.stats.topEmoji || 'ninguno'}.{p.pairs ? ` Aprendió ${p.pairs} conversaciones y ${p.vocabulary} palabras tuyas.` : ' Volvé a importar el chat para que aprenda tu vocabulario y tus saludos reales.'}</p>}
+        {p?.stats && <p className="hint" style={{ marginTop: 12 }}>Estilo general: entrenado como <b>{p.me}</b>: {p.stats.count} mensajes, largo medio {p.stats.avgLen} caracteres, {p.stats.lowercasePct}% en minúscula, emojis: {p.stats.topEmoji || 'ninguno'}.{p.pairs ? ` Aprendió ${p.pairs} conversaciones y ${p.vocabulary} palabras tuyas.` : ' Volvé a importar el chat para que aprenda tu vocabulario y tus saludos reales.'}</p>}
       </div>
       <div className="card">
         <h2>Palabras permitidas</h2>

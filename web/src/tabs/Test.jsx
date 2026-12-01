@@ -3,7 +3,8 @@ import ChatThread from '../components/ChatThread'
 import { useSimChat } from '../hooks/useSimChat'
 
 export default function Test({ s, notify }) {
-  const { items, typing, pausedBy, send, reset, simulateSilence, canSimulateSilence, realTiming, setRealTiming } = useSimChat()
+  const [contact, setContact] = useState('') // '' = estilo general
+  const { items, typing, pausedBy, send, reset, simulateSilence, canSimulateSilence, realTiming, setRealTiming } = useSimChat(contact)
   const [draft, setDraft] = useState('')
   const submit = (e) => {
     e.preventDefault()
@@ -20,6 +21,12 @@ export default function Test({ s, notify }) {
         </div>
       </div>
       <p className="hint">Simulá ser el contacto, sin WhatsApp. Es temporal: no se guarda ni se envía nada, y usa tu modelo, tu estilo y los temas sensibles configurados. Si mandás varios mensajes seguidos, el bot contesta todo junto y puede citar alguno.</p>
+      <label className="f" style={{ maxWidth: 320 }}>Probar como si fuera
+        <select value={contact} onChange={(e) => { setContact(e.target.value); reset() }}>
+          <option value="">Cualquiera (estilo general)</option>
+          {s.config.contacts.map((c) => <option key={c.number} value={c.number}>{c.name || c.number}{s.contactStyles?.[c.number] ? ' · estilo propio' : ''}</option>)}
+        </select>
+      </label>
       <label className="row" style={{ gap: 8, fontSize: 13 }}>
         <input type="checkbox" style={{ width: 'auto' }} checked={realTiming} onChange={(e) => setRealTiming(e.target.checked)} />
         Simular los tiempos de “escribiendo…” configurados en Ajustes

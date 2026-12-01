@@ -29,7 +29,8 @@ function toApiMessages(items) {
 
 // Chat temporal en memoria: se pierde al recargar o reiniciar. El servidor no guarda nada.
 // items: { id, from: 'contact' | 'bot' | 'system', text, quote? }
-export function useSimChat() {
+// `contact`: número cuyo estilo se prueba ('' = estilo general).
+export function useSimChat(contact = '') {
   const [items, setItems] = useState([])
   const [loading, setLoading] = useState(false)
   const [pausedBy, setPausedBy] = useState(null)
@@ -93,8 +94,8 @@ export function useSimChat() {
 
   const respond = useCallback(() => {
     const batch = trailing(itemsRef.current, 'contact')
-    if (batch.length) request('/simulate', { messages: toApiMessages(itemsRef.current) }, batch)
-  }, [request])
+    if (batch.length) request('/simulate', { messages: toApiMessages(itemsRef.current), contact: contact || undefined }, batch)
+  }, [request, contact])
 
   const send = useCallback((text) => {
     const clean = text.trim()
@@ -108,9 +109,9 @@ export function useSimChat() {
 
   // "El contacto no contesta": el bot escribe por su cuenta
   const simulateSilence = useCallback(async () => {
-    await request('/simulate/follow-up', { messages: toApiMessages(itemsRef.current), attempt: attemptRef.current }, [])
+    await request('/simulate/follow-up', { messages: toApiMessages(itemsRef.current), attempt: attemptRef.current, contact: contact || undefined }, [])
     attemptRef.current += 1
-  }, [request])
+  }, [request, contact])
 
   const reset = useCallback(() => {
     clearTimeout(timer.current)

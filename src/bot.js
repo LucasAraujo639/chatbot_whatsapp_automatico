@@ -9,7 +9,7 @@ import { allowlist } from "./allowlist.js";
 import { respond } from "./responder.js";
 import { createConversationService } from "./conversation.js";
 import { createJsonHistoryStore } from "./adapters/history-file.js";
-import { createStyleFiles } from "./adapters/style-files.js";
+import { createStyleRegistry } from "./adapters/style-files.js";
 import { createGreeterStore } from "./adapters/greeter-file.js";
 import { createUnknownInboxFile } from "./adapters/unknown-inbox-file.js";
 import { createWhatsAppAdapter, NotConnectedError } from "./adapters/whatsapp.js";
@@ -30,9 +30,11 @@ function log(kind, text, contact, words) {
 }
 
 // Estilo entrenado y asistente de bienvenida (disco) + modelo (HTTP), compartidos por el bot y el panel.
-export const styleFiles = createStyleFiles({ allowlist });
+// Estilo general + estilos propios por contacto (data/contacts/<número>/).
+export const styles = createStyleRegistry({ allowlist });
+export const styleFiles = styles.general;
 export const greeterStore = createGreeterStore();
-const responderDeps = { getConfig, chat, load: styleFiles.load, random: Math.random, now: Date.now };
+const responderDeps = { getConfig, chat, load: styles.load, random: Math.random, now: Date.now };
 const greeterDeps = { getConfig, chat, load: () => greeterStore.load(), profile: styleFiles.loadProfile };
 /** `respond` ya conectado: lo usan la conversación real y el simulador del panel. */
 export const reply = (history, opts) => respond(history, opts, responderDeps);

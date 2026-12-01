@@ -1,7 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import { getConfig, updateConfig } from "./config.js";
-import { startBot, logoutBot, reconnectBot, stopBot, state, events, setContactPaused, unknownInbox, styleFiles, greeterStore, reply, greet } from "./bot.js";
+import { startBot, logoutBot, reconnectBot, stopBot, state, events, setContactPaused, unknownInbox, styleFiles, styles, greeterStore, reply, greet } from "./bot.js";
 import { createUnknownRouter } from "./routes/unknown.js";
 import { parseText, participants, buildProfile } from "./style.js";
 import { chat, listModels } from "./llm.js";
@@ -15,7 +15,13 @@ const app = express();
 app.use(express.json({ limit: "20mb" }));
 
 const publicCfg = () => publicConfig(getConfig());
-const snapshot = () => ({ connection: state.connection, qr: state.qr, log: state.log, config: publicCfg(), allowedWords: allowlist.list(), unknown: unknownInbox.list(), profile: (({ me, stats, pairs, vocabulary }) => ({ me, stats, pairs, vocabulary }))(styleFiles.loadProfile() || {}) });
+const profileSummary = (p) => (({ me, stats, pairs, vocabulary }) => ({ me, stats, pairs, vocabulary }))(p || {});
+// Estilo de cada contacto: propio (con su resumen) o null si usa el general.
+const contactStyles = () => Object.fromEntries(getConfig().contacts.map((c) => {
+  const own = styles.forContact(c.number).loadProfile();
+  return [c.number, own ? profileSummary(own) : null];
+}));
+const snapshot = () => ({ connection: state.connection, qr: state.qr, log: state.log, config: publicCfg(), allowedWords: allowlist.list(), unknown: unknownInbox.list(), profile: profileSummary(styleFiles.loadProfile()), contactStyles: contactStyles() });
 
 app.get("/api/state", (_, res) => res.json(snapshot()));
 app.get("/api/events", (req, res) => {
@@ -39,12 +45,17 @@ app.post("/api/style/participants", (req, res) => res.json(participants(parseTex
 app.post("/api/style/import", (req, res) => {
   const msgs = parseText(req.body.text || "");
   if (!msgs.some((m) => m.who === req.body.me)) return res.status(400).json({ error: "No encontré mensajes de esa persona" });
-  styleFiles.saveProfile(buildProfile(msgs, req.body.me, req.body.lastN));
+  // Con `contact`, el estilo queda solo para ese contacto; sin él, es el general.
+  const target = req.body.contact ? styles.forContact(req.body.contact) : styleFiles;
+  target.saveProfile(buildProfile(msgs, req.body.me, req.body.lastN));
   events.emit("update");
   res.json({ ok: true });
 });
 app.get("/api/about", (_, res) => res.json({ text: styleFiles.readAbout() }));
 app.put("/api/about", (req, res) => { styleFiles.writeAbout(req.body.text); res.json({ ok: true }); });
+app.get("/api/contacts/:number/notes", (req, res) => res.json({ text: styles.readNotes(req.params.number) }));
+app.put("/api/contacts/:number/notes", (req, res) => { styles.writeNotes(req.params.number, req.body.text); res.json({ ok: true }); });
+app.delete("/api/contacts/:number/style", (req, res) => { styles.deleteContactStyle(req.params.number); events.emit("update"); res.json({ ok: true }); });
 
 const realProvider = (override) => resolveProvider(getConfig().provider, override);
 app.post("/api/llm/models", async (req, res) => {

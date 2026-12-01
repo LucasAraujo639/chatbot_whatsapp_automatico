@@ -53,3 +53,9 @@ test("si el guard bloquea la respuesta, se informa en vez de fallar", async () =
   assert.deepEqual(r.blocked, ["holuu"]);
   assert.deepEqual(r.parts, []);
 });
+
+test("la simulación pasa el contacto elegido para usar su estilo", async () => {
+  const seen = [];
+  await simulateTurn(user("hola"), deps("buenas", seen), "5491100000000");
+  assert.equal(seen[0].o.contact, "5491100000000");
+});
