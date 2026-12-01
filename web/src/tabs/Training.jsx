@@ -29,7 +29,8 @@ export default function Training({ s, notify }) {
   }
 
   const contacts = s.config.contacts
-  const nameOf = (n) => contacts.find((c) => c.number === n)?.name || n
+  const groups = s.config.groups?.list ?? []
+  const nameOf = (n) => contacts.find((c) => c.number === n)?.name || groups.find((g) => g.id === n)?.name || n
   const p = s.profile
   return (
     <>
@@ -47,6 +48,7 @@ export default function Training({ s, notify }) {
               <select value={contact} onChange={(e) => setContact(e.target.value)}>
                 <option value="">Todos (estilo general)</option>
                 {contacts.map((c) => <option key={c.number} value={c.number}>{c.name || c.number}{s.contactStyles?.[c.number] ? ' (reemplaza su estilo propio)' : ''}</option>)}
+                {groups.length > 0 && <optgroup label="Grupos">{groups.map((g) => <option key={g.id} value={g.id}>{g.name || g.id}{s.contactStyles?.[g.id] ? ' (reemplaza su estilo propio)' : ''}</option>)}</optgroup>}
               </select>
             </label>
             <label className="f" style={{ maxWidth: 220 }}>Usar solo los últimos N mensajes

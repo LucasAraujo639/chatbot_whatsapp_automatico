@@ -27,7 +27,8 @@ export class NotConnectedError extends Error {
   constructor() { super("WhatsApp no está conectado todavía"); }
 }
 
-const isIgnoredChat = (jid) => !jid || jid.endsWith("@g.us") || jid === "status@broadcast";
+const isIgnoredChat = (jid) => !jid || jid === "status@broadcast";
+const isGroup = (jid) => jid.endsWith("@g.us");
 const messageText = (m) => m.message?.conversation || m.message?.extendedTextMessage?.text;
 // Mensajes viejos reentregados (reconexión/sincronización) no cuentan como "escribiste ahora".
 const isStale = (m) => m.messageTimestamp && Date.now() / 1000 - Number(m.messageTimestamp?.low ?? m.messageTimestamp ?? 0) > STALE_MESSAGE_SEC;
@@ -218,9 +219,24 @@ export function createWhatsAppAdapter({
     if (isIgnoredChat(jid)) return;
     const text = messageText(m);
     if (!text) return;
-    const phones = await resolvePhoneNumbers(m);
     const fromOwner = !!m.key.fromMe;
     if (fromOwner && (sentByBot.has(m.key.id) || isStale(m))) return;
+    if (isGroup(jid)) {
+      // En un grupo el remitente es el participante; se contesta al grupo.
+      const sender = m.key.participant || m.key.participantAlt || "";
+      return onMessage({
+        group: { id: jid },
+        phones: phoneNumbersOf([sender, m.key.participantAlt]),
+        address: jid,
+        text,
+        ref: m,
+        id: m.key.id,
+        fromOwner,
+        senderName: fromOwner ? "" : m.pushName || numberOf(sender) || "",
+        senderLabel: numberOf(sender) || "",
+      });
+    }
+    const phones = await resolvePhoneNumbers(m);
     onMessage({
       phones,
       address: jid,
@@ -255,6 +271,13 @@ export function createWhatsAppAdapter({
     },
     notifyOwner: async (ownerNumber, text) => { await sock.sendMessage(toPhoneJid(ownerNumber), { text }); },
   };
+
+  // Grupos en los que estás, para elegirlos desde el panel.
+  async function listGroups() {
+    if (connection !== "open" || !sock) throw new NotConnectedError();
+    const all = await sock.groupFetchAllParticipating();
+    return Object.values(all).map((g) => ({ id: g.id, name: g.subject || g.id, size: g.participants?.length ?? 0 })).sort((a, b) => a.name.localeCompare(b.name));
+  }
 
   // Comprueba contra WhatsApp que el número exista; si no, sugiere la variante (ej. Argentina con/sin 9).
   async function verifyNumber(number) {
@@ -304,7 +327,7 @@ export function createWhatsAppAdapter({
   }
 
   return {
-    start, reconnect, stop, logout, verifyNumber, saveToAddressBook, fetchProfile, messenger,
+    start, reconnect, stop, logout, verifyNumber, saveToAddressBook, fetchProfile, messenger, listGroups,
     isInAddressBook, syncAddressBook,
     removeFromAddressBook: (phones) => addressBook.remove(phones),
   };

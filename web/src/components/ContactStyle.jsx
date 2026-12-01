@@ -8,13 +8,13 @@ export default function ContactStyle({ number, style, notify }) {
 
   const toggle = async () => {
     if (!open && notes === null) {
-      try { setNotes((await api(`/contacts/${number}/notes`)).text) } catch (e) { return notify(e.message) }
+      try { setNotes((await api(`/contacts/${encodeURIComponent(number)}/notes`)).text) } catch (e) { return notify(e.message) }
     }
     setOpen(!open)
   }
-  const saveNotes = () => api(`/contacts/${number}/notes`, 'PUT', { text: notes }).then(() => notify('Guardado'), (e) => notify(e.message))
+  const saveNotes = () => api(`/contacts/${encodeURIComponent(number)}/notes`, 'PUT', { text: notes }).then(() => notify('Guardado'), (e) => notify(e.message))
   const reset = () => confirm('¿Borrar su estilo propio? Va a usar el estilo general (las notas se conservan).') &&
-    api(`/contacts/${number}/style`, 'DELETE').then(() => notify('Ahora usa el estilo general'), (e) => notify(e.message))
+    api(`/contacts/${encodeURIComponent(number)}/style`, 'DELETE').then(() => notify('Ahora usa el estilo general'), (e) => notify(e.message))
 
   return (
     <div style={{ marginTop: 4 }}>

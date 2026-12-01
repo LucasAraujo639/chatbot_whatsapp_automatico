@@ -148,3 +148,8 @@ test("sin notas ni estilo propio el prompt no cambia", () => {
   assert.doesNotMatch(p, /Cómo le hablás a esta persona/);
   assert.doesNotMatch(p, /ESTA persona/);
 });
+
+test("en un grupo el prompt aclara que hay varias personas", () => {
+  assert.match(buildSystemPrompt({ corpus, lexicon, history, group: true }), /GRUPO de WhatsApp/);
+  assert.doesNotMatch(buildSystemPrompt({ corpus, lexicon, history }), /GRUPO de WhatsApp/);
+});

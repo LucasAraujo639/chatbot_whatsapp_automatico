@@ -139,3 +139,9 @@ test("registro de estilos: el número solo puede tener dígitos (no arma rutas f
   assert.throws(() => styles.writeNotes("../../x", "hola"), /inválido/);
   assert.throws(() => styles.forContact("../.."), /inválido/);
 });
+
+test("registro de estilos: acepta el id de un grupo", () => {
+  const styles = createStyleRegistry({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "styles-")) });
+  styles.writeNotes("120363000000000001@g.us", "grupo de amigos, de joda");
+  assert.equal(styles.load("120363000000000001@g.us").notes, "grupo de amigos, de joda");
+});

@@ -1,7 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import { getConfig, updateConfig } from "./config.js";
-import { startBot, logoutBot, reconnectBot, stopBot, state, events, setContactPaused, unknownInbox, styleFiles, styles, greeterStore, reply, greet } from "./bot.js";
+import { startBot, logoutBot, reconnectBot, stopBot, state, events, setContactPaused, unknownInbox, styleFiles, styles, greeterStore, reply, greet, listGroups, NotConnectedError } from "./bot.js";
 import { createUnknownRouter } from "./routes/unknown.js";
 import { parseText, participants, buildProfile } from "./style.js";
 import { chat, listModels } from "./llm.js";
@@ -17,10 +17,14 @@ app.use(express.json({ limit: "20mb" }));
 const publicCfg = () => publicConfig(getConfig());
 const profileSummary = (p) => (({ me, stats, pairs, vocabulary }) => ({ me, stats, pairs, vocabulary }))(p || {});
 // Estilo de cada contacto: propio (con su resumen) o null si usa el general.
-const contactStyles = () => Object.fromEntries(getConfig().contacts.map((c) => {
-  const own = styles.forContact(c.number).loadProfile();
-  return [c.number, own ? profileSummary(own) : null];
-}));
+const contactStyles = () => {
+  const cfg = getConfig();
+  const ids = [...cfg.contacts.map((c) => c.number), ...(cfg.groups?.list ?? []).map((g) => g.id)];
+  return Object.fromEntries(ids.map((id) => {
+    const own = styles.forContact(id).loadProfile();
+    return [id, own ? profileSummary(own) : null];
+  }));
+};
 const snapshot = () => ({ connection: state.connection, qr: state.qr, log: state.log, config: publicCfg(), allowedWords: allowlist.list(), unknown: unknownInbox.list(), profile: profileSummary(styleFiles.loadProfile()), contactStyles: contactStyles() });
 
 app.get("/api/state", (_, res) => res.json(snapshot()));
@@ -53,6 +57,10 @@ app.post("/api/style/import", (req, res) => {
 });
 app.get("/api/about", (_, res) => res.json({ text: styleFiles.readAbout() }));
 app.put("/api/about", (req, res) => { styleFiles.writeAbout(req.body.text); res.json({ ok: true }); });
+app.get("/api/groups", async (_, res) => {
+  try { res.json(await listGroups()); }
+  catch (e) { res.status(e instanceof NotConnectedError ? 409 : 502).json({ error: e.message }); }
+});
 app.get("/api/contacts/:number/notes", (req, res) => res.json({ text: styles.readNotes(req.params.number) }));
 app.put("/api/contacts/:number/notes", (req, res) => { styles.writeNotes(req.params.number, req.body.text); res.json({ ok: true }); });
 app.delete("/api/contacts/:number/style", (req, res) => { styles.deleteContactStyle(req.params.number); events.emit("update"); res.json({ ok: true }); });
