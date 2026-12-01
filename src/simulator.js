@@ -1,9 +1,9 @@
 // Simula conversaciones SIN WhatsApp: mismas reglas que el bot real
 // (temas sensibles → pausa; si no, respuesta del modelo con encadenado/citas; y seguimientos).
 // Es stateless: el historial lo manda el cliente, no se guarda nada en disco.
-import { getConfig } from "./config.js";
+// `deps` = { getConfig, respond }: el mismo `respond` ya conectado que usa el bot (src/bot.js).
 import { findSensitiveTopic } from "./topics.js";
-import { respond, CONTEXT_MESSAGES } from "./responder.js";
+import { CONTEXT_MESSAGES } from "./responder.js";
 import { formatIncoming } from "./reply-parser.js";
 import { delayFor } from "./followup.js";
 import { plannedDelays } from "./pacing.js";
@@ -43,7 +43,7 @@ async function generate(history, opts, deps) {
   return { paused: false, topic: null, parts, blocked, notes, flagged, delaysMs: pacing(parts, deps) };
 }
 
-export async function simulateTurn(rawMessages, deps = { getConfig, respond }) {
+export async function simulateTurn(rawMessages, deps) {
   const { history, lastBatchSize, lastText } = validateMessages(rawMessages);
   const topic = findSensitiveTopic(lastText, deps.getConfig().sensitiveTopics);
   if (topic) return { paused: true, topic: topic.label, parts: [] };
@@ -51,7 +51,7 @@ export async function simulateTurn(rawMessages, deps = { getConfig, respond }) {
 }
 
 // Seguimiento: el contacto no contestó después del último mensaje del bot.
-export async function simulateFollowUp(rawMessages, rawAttempt = 0, deps = { getConfig, respond }) {
+export async function simulateFollowUp(rawMessages, rawAttempt = 0, deps) {
   const { history } = validateMessages(rawMessages, { lastRole: "assistant" });
   const attempt = Math.min(MAX_ATTEMPT, Math.max(0, Number.parseInt(rawAttempt, 10) || 0));
   const cfg = deps.getConfig().followUp;

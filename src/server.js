@@ -1,14 +1,11 @@
 import "dotenv/config";
-import fs from "node:fs";
 import express from "express";
 import { getConfig, updateConfig } from "./config.js";
-import { startBot, logoutBot, reconnectBot, stopBot, state, events, setContactPaused, unknownInbox } from "./bot.js";
+import { startBot, logoutBot, reconnectBot, stopBot, state, events, setContactPaused, unknownInbox, styleFiles, greeterStore, reply, greet } from "./bot.js";
 import { createUnknownRouter } from "./routes/unknown.js";
-import { greeterStore, generateGreeting } from "./greeter.js";
-import { parseText, participants, saveProfile, loadProfile } from "./style.js";
+import { parseText, participants, buildProfile } from "./style.js";
 import { chat, listModels } from "./llm.js";
-import { ABOUT_FILE } from "./responder.js";
-import simulateRouter from "./routes/simulate.js";
+import { createSimulateRouter } from "./routes/simulate.js";
 import contactsRouter from "./routes/contacts.js";
 import { createVocabularyRouter } from "./routes/vocabulary.js";
 import { allowlist } from "./allowlist.js";
@@ -18,7 +15,7 @@ const app = express();
 app.use(express.json({ limit: "20mb" }));
 
 const publicCfg = () => publicConfig(getConfig());
-const snapshot = () => ({ connection: state.connection, qr: state.qr, log: state.log, config: publicCfg(), allowedWords: allowlist.list(), unknown: unknownInbox.list(), profile: (({ me, stats, pairs, vocabulary }) => ({ me, stats, pairs, vocabulary }))(loadProfile() || {}) });
+const snapshot = () => ({ connection: state.connection, qr: state.qr, log: state.log, config: publicCfg(), allowedWords: allowlist.list(), unknown: unknownInbox.list(), profile: (({ me, stats, pairs, vocabulary }) => ({ me, stats, pairs, vocabulary }))(styleFiles.loadProfile() || {}) });
 
 app.get("/api/state", (_, res) => res.json(snapshot()));
 app.get("/api/events", (req, res) => {
@@ -42,12 +39,12 @@ app.post("/api/style/participants", (req, res) => res.json(participants(parseTex
 app.post("/api/style/import", (req, res) => {
   const msgs = parseText(req.body.text || "");
   if (!msgs.some((m) => m.who === req.body.me)) return res.status(400).json({ error: "No encontré mensajes de esa persona" });
-  saveProfile(msgs, req.body.me, req.body.lastN);
+  styleFiles.saveProfile(buildProfile(msgs, req.body.me, req.body.lastN));
   events.emit("update");
   res.json({ ok: true });
 });
-app.get("/api/about", (_, res) => res.json({ text: fs.existsSync(ABOUT_FILE) ? fs.readFileSync(ABOUT_FILE, "utf8") : "" }));
-app.put("/api/about", (req, res) => { fs.mkdirSync("data", { recursive: true }); fs.writeFileSync(ABOUT_FILE, req.body.text || ""); res.json({ ok: true }); });
+app.get("/api/about", (_, res) => res.json({ text: styleFiles.readAbout() }));
+app.put("/api/about", (req, res) => { styleFiles.writeAbout(req.body.text); res.json({ ok: true }); });
 
 const realProvider = (override) => resolveProvider(getConfig().provider, override);
 app.post("/api/llm/models", async (req, res) => {
@@ -58,13 +55,13 @@ app.post("/api/llm/test", async (req, res) => {
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-app.use("/api/simulate", simulateRouter);
+app.use("/api/simulate", createSimulateRouter({ getConfig, respond: reply }));
 app.use("/api/contacts", contactsRouter);
 app.use("/api/vocabulary", createVocabularyRouter({ onChange: () => events.emit("update") }));
 app.use("/api/unknown", createUnknownRouter({
   service: unknownInbox,
   greeter: greeterStore,
-  test: (text) => generateGreeting([text]),
+  test: (text) => greet([text]),
   onChange: () => events.emit("update"),
 }));
 

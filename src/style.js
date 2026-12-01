@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import { buildLexicon } from "./lexicon.js";
 
 const LINE = /^‎?\[?(\d{1,2}[\/.]\d{1,2}[\/.]\d{2,4}),? (\d{1,2}:\d{2})(?::\d{2})?(?:\s?[ap]\.?\s?m\.?)?\]?\s*-?\s*([^:]+?): (.*)$/i;
@@ -56,42 +55,12 @@ export function buildCorpus(msgs, me, { theirContext = 3, maxMine = 5 } = {}) {
   return pairs;
 }
 
-const PROFILE = "data/style-profile.json";
-const CORPUS = "data/style-corpus.json";
-const LEXICON = "data/style-lexicon.json";
-
-// Lee un JSON y lo cachea hasta que cambie el archivo (se consulta en cada respuesta).
-const cache = new Map();
-function readJson(file) {
-  try {
-    const mtime = fs.statSync(file).mtimeMs;
-    if (cache.get(file)?.mtime !== mtime) cache.set(file, { mtime, data: JSON.parse(fs.readFileSync(file, "utf8")) });
-    return cache.get(file).data;
-  } catch { return null; }
-}
-const writeJson = (file, data, indent) => { fs.mkdirSync("data", { recursive: true }); fs.writeFileSync(file, JSON.stringify(data, null, indent)); };
-
-export function saveProfile(msgs, me, lastN = 10000) {
+// Arma el perfil de estilo a partir de un chat exportado. Solo cálculo: lo guarda src/adapters/style-files.js.
+export function buildProfile(msgs, me, lastN = 10000) {
   // Solo los mensajes más recientes: el estilo viejo ya no es cómo habla hoy
   const recent = msgs.slice(-Math.max(1, Number(lastN) || 10000));
   const corpus = buildCorpus(recent, me);
   const lexicon = buildLexicon(recent.filter((m) => m.who === me).map((m) => m.text));
   const profile = { me, usedMessages: recent.length, stats: statsOf(recent, me), examples: buildExamples(recent, me), pairs: corpus.length, vocabulary: lexicon.size };
-  writeJson(CORPUS, corpus);
-  writeJson(LEXICON, lexicon);
-  writeJson(PROFILE, profile, 2);
-  return profile;
+  return { profile, corpus, lexicon };
 }
-// Datos entrenados con versiones viejas guardaban el lado del contacto como `her`: se leen igual.
-const migrated = new WeakMap();
-const withThem = (list) => {
-  if (!Array.isArray(list) || !list.some((p) => "her" in p)) return list;
-  if (!migrated.has(list)) migrated.set(list, list.map(({ her, ...p }) => ({ them: her, ...p })));
-  return migrated.get(list);
-};
-export const loadProfile = () => {
-  const p = readJson(PROFILE);
-  return p?.examples ? { ...p, examples: withThem(p.examples) } : p;
-};
-export const loadCorpus = () => withThem(readJson(CORPUS));
-export const loadLexicon = () => readJson(LEXICON);

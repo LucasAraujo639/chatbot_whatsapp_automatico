@@ -5,8 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import express from "express";
 import { createUnknownInbox, KEPT_MESSAGES, EXTRA_MESSAGES } from "../src/unknown-inbox.js";
+import { createUnknownInboxFile } from "../src/adapters/unknown-inbox-file.js";
 import { createUnknownService } from "../src/unknown-service.js";
-import { buildGreeterPrompt, draftGreeting, sanitizeGreeter, createGreeterStore } from "../src/greeter.js";
+import { buildGreeterPrompt, draftGreeting, sanitizeGreeter } from "../src/greeter.js";
+import { createGreeterStore } from "../src/adapters/greeter-file.js";
 import { createUnknownRouter } from "../src/routes/unknown.js";
 import { createAddressBook } from "../src/adapters/whatsapp.js";
 
@@ -18,24 +20,34 @@ const msg = (text, extra = {}) => ({ phones: [NUMBER], address: "jid-9", text, r
 
 test("la bandeja guarda el primer mensaje + EXTRA_MESSAGES y persiste en disco", () => {
   const file = tmpFile("inbox.json");
-  const inbox = createUnknownInbox(file);
+  const inbox = createUnknownInboxFile(file);
   for (let i = 1; i <= EXTRA_MESSAGES + 3; i++) inbox.record({ number: NUMBER, label: NUMBER, address: "jid", text: `m${i}` });
   const e = inbox.get(NUMBER);
   assert.ok(KEPT_MESSAGES > EXTRA_MESSAGES);
   assert.equal(e.messages.length, EXTRA_MESSAGES + 1);
   assert.equal(e.messages.at(-1).text, `m${EXTRA_MESSAGES + 1}`);
   assert.equal(e.status, "pending");
-  assert.equal(createUnknownInbox(file).list().length, 1); // se relee del archivo
+  assert.equal(createUnknownInboxFile(file).list().length, 1); // se relee del archivo
 });
 
 test("la bandeja usa la dirección como id si no hay número y valida el estado", () => {
-  const inbox = createUnknownInbox(tmpFile("inbox.json"));
+  const inbox = createUnknownInboxFile(tmpFile("inbox.json"));
   inbox.record({ number: null, label: "123 (ID interno)", address: "123@lid", text: "hola" });
   assert.ok(inbox.get("123@lid"));
   assert.equal(inbox.setStatus("123@lid", "cualquiera"), null);
   assert.equal(inbox.setStatus("123@lid", "rejected").status, "rejected");
   assert.equal(inbox.remove("123@lid"), true);
   assert.equal(inbox.list().length, 0);
+});
+
+test("la bandeja funciona en memoria y migra respondidos viejos sin respuesta guardada", () => {
+  const saved = [];
+  const old = { [NUMBER]: { id: NUMBER, number: NUMBER, status: "replied", messages: [{ text: "hola", at: 1 }], firstAt: 1, lastAt: 1 } };
+  const inbox = createUnknownInbox({ load: () => old, save: (d) => saved.push(structuredClone(d)), now: () => 5 });
+  assert.deepEqual(inbox.get(NUMBER).messages.at(-1), { text: "(respuesta enviada)", at: 1, from: "me" });
+  inbox.recordReply(NUMBER, "todo bien");
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0][NUMBER].lastAt, 5);
 });
 
 // ---------- asistente ----------
@@ -76,7 +88,7 @@ function setup({ cfg = {}, inAgenda = false, connected = true, profile = async (
   let changes = 0;
   const service = createUnknownService({
     getConfig: () => config,
-    inbox: createUnknownInbox(tmpFile("inbox.json")),
+    inbox: createUnknownInboxFile(tmpFile("inbox.json")),
     messenger: { isConnected: () => connected, addressFor: (n) => `${n}@pn`, showTyping: async () => {}, send: async (address, text) => { sent.push({ address, text }); } },
     draft: async (texts) => `borrador: ${texts.join(" | ")}`,
     isInAddressBook: () => inAgenda,

@@ -1,15 +1,20 @@
-// Composition root del bot: conecta el núcleo de la conversación con sus adaptadores
-// (WhatsApp, historial en disco, modelo) y expone el estado que muestra el panel.
+// Composition root del bot: conecta el núcleo (conversación, responder, desconocidos, asistente de bienvenida)
+// con sus adaptadores (WhatsApp, archivos en data/, modelo) y expone el estado que muestra el panel.
+// Es el único lugar donde se eligen las implementaciones: el núcleo solo conoce puertos.
 // Para sumar otra plataforma: crear su adaptador en src/adapters/ y que llame a `conversation.receive`.
 import { EventEmitter } from "node:events";
 import { getConfig, updateConfig } from "./config.js";
+import { chat } from "./llm.js";
+import { allowlist } from "./allowlist.js";
 import { respond } from "./responder.js";
 import { createConversationService } from "./conversation.js";
 import { createJsonHistoryStore } from "./adapters/history-file.js";
+import { createStyleFiles } from "./adapters/style-files.js";
+import { createGreeterStore } from "./adapters/greeter-file.js";
+import { createUnknownInboxFile } from "./adapters/unknown-inbox-file.js";
 import { createWhatsAppAdapter, NotConnectedError } from "./adapters/whatsapp.js";
-import { createUnknownInbox } from "./unknown-inbox.js";
 import { createUnknownService } from "./unknown-service.js";
-import { draftGreeting } from "./greeter.js";
+import { draftGreeting, generateGreeting } from "./greeter.js";
 
 const HISTORY_FILE = "data/history.json";
 const UNKNOWN_FILE = "data/unknown-inbox.json";
@@ -24,6 +29,16 @@ function log(kind, text, contact, words) {
   events.emit("update");
 }
 
+// Estilo entrenado y asistente de bienvenida (disco) + modelo (HTTP), compartidos por el bot y el panel.
+export const styleFiles = createStyleFiles({ allowlist });
+export const greeterStore = createGreeterStore();
+const responderDeps = { getConfig, chat, load: styleFiles.load, random: Math.random, now: Date.now };
+const greeterDeps = { getConfig, chat, load: () => greeterStore.load(), profile: styleFiles.loadProfile };
+/** `respond` ya conectado: lo usan la conversación real y el simulador del panel. */
+export const reply = (history, opts) => respond(history, opts, responderDeps);
+/** Saludo del asistente de bienvenida (botón "Probar" del panel). */
+export const greet = (texts) => generateGreeting(texts, greeterDeps);
+
 const whatsapp = createWhatsAppAdapter({
   log,
   onConnection: (connection, qr) => { state.connection = connection; state.qr = qr; events.emit("update"); },
@@ -32,9 +47,9 @@ const whatsapp = createWhatsAppAdapter({
 
 const unknown = createUnknownService({
   getConfig,
-  inbox: createUnknownInbox(UNKNOWN_FILE),
+  inbox: createUnknownInboxFile(UNKNOWN_FILE),
   messenger: whatsapp.messenger,
-  draft: (texts) => draftGreeting(texts),
+  draft: (texts) => draftGreeting(texts, greeterDeps),
   isInAddressBook: whatsapp.isInAddressBook,
   saveToAddressBook: whatsapp.saveToAddressBook,
   fetchProfile: whatsapp.fetchProfile,
@@ -47,7 +62,7 @@ const conversation = createConversationService({
   updateConfig,
   history: createJsonHistoryStore(HISTORY_FILE),
   messenger: whatsapp.messenger,
-  respond,
+  respond: reply,
   log,
   onUnknown: unknown.receive,
   onChange: () => events.emit("update"),

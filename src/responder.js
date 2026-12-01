@@ -1,17 +1,14 @@
-import fs from "node:fs";
-import { chat } from "./llm.js";
-import { loadProfile, loadCorpus, loadLexicon } from "./style.js";
-import { getConfig, ownerNameOf, DEFAULT_OWNER_NAME } from "./config.js";
+// Genera la respuesta del bot: arma el prompt, llama al modelo y controla el resultado (palabras ajenas,
+// despedidas fuera de contexto, saludos fuera de hora). Sin disco ni red: todo llega por `deps` (ver ResponderDeps).
+import { ownerNameOf, DEFAULT_OWNER_NAME } from "./owner.js";
 import { parseReply } from "./reply-parser.js";
 import { retrieveExamples } from "./retrieval.js";
 import { detectIntent, repliesForIntent, isFarewell, sheIsLeaving, farewellPairs } from "./intents.js";
 import { unknownWords, wordSet } from "./lexicon.js";
 import { normalize } from "./topics.js";
-import { allowlist } from "./allowlist.js";
 import { pickBurstSize, limitParts, normalizeBurst } from "./pacing.js";
 import { timeBlock, localTime, wrongGreeting, fixGreetings } from "./time-context.js";
 
-export const ABOUT_FILE = "data/about-me.md";
 // Cuántos mensajes del historial se le pasan al modelo como contexto.
 export const CONTEXT_MESSAGES = 30;
 
@@ -88,16 +85,15 @@ const correctionInstruction = (words, name) =>
 const greetingCorrection = (bad, hour) =>
   `[Corrección interna, no es un mensaje de la otra persona] Dijiste "${bad.join('", "')}" pero son las ${String(hour).padStart(2, "0")} h. Reescribila con el mismo sentido usando un saludo que corresponda a esa hora (o sin saludo).`;
 
-const defaultDeps = {
-  getConfig,
-  chat,
-  random: Math.random,
-  now: Date.now,
-  load: () => ({
-    about: fs.existsSync(ABOUT_FILE) ? fs.readFileSync(ABOUT_FILE, "utf8") : "",
-    profile: loadProfile(), corpus: loadCorpus(), lexicon: loadLexicon(), allowlist: allowlist.list(),
-  }),
-};
+/**
+ * Puertos de salida del responder. Se conectan en el composition root (src/bot.js).
+ * @typedef {object} ResponderDeps
+ * @property {() => object} getConfig
+ * @property {(provider: object, system: string, messages: Array<{ role: string, content: string }>) => Promise<string>} chat  El modelo.
+ * @property {() => import("./adapters/style-files.js").StyleData} load  Estilo entrenado y "Datos sobre vos".
+ * @property {() => number} [random]
+ * @property {() => number} [now]
+ */
 
 /**
  * Genera la respuesta del bot y la controla antes de devolverla.
@@ -106,14 +102,16 @@ const defaultDeps = {
  *  - notes: correcciones hechas en el camino (para mostrar en el chat de prueba).
  *  - flagged: palabras ajenas detectadas (aunque se hayan corregido): la UI ofrece agregarlas a las permitidas.
  */
-export async function respond(history, { followUp, incomingCount = 0 } = {}, deps = defaultDeps) {
+/** @param {ResponderDeps} deps */
+export async function respond(history, { followUp, incomingCount = 0 } = {}, deps) {
   const cfg = deps.getConfig();
   const data = deps.load();
-  const burstTarget = pickBurstSize(cfg.burst, deps.random);
+  const random = deps.random ?? Math.random;
+  const burstTarget = pickBurstSize(cfg.burst, random);
   const name = ownerNameOf(cfg, data.profile);
   const nowMs = (deps.now ?? Date.now)();
   const { hour } = localTime(nowMs, cfg.timezone);
-  const system = buildSystemPrompt({ ...data, name, history, burstTarget, timeContext: timeBlock(nowMs, cfg.timezone), rng: deps.random });
+  const system = buildSystemPrompt({ ...data, name, history, burstTarget, timeContext: timeBlock(nowMs, cfg.timezone), rng: random });
   const base = followUp ? [...history, { role: "user", content: followUpInstruction(followUp) }] : history;
   const guardOn = cfg.guard?.enabled && data.lexicon?.words;
   const allowed = wordSet(data.about, ...(data.allowlist ?? []), ...history.slice(-10).map((m) => stripMarkers(m.content)));

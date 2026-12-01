@@ -60,9 +60,7 @@ function merge(base, patch = {}) {
   };
 }
 
-export const DEFAULT_OWNER_NAME = "el dueño de este WhatsApp";
-// Nombre con el que el bot se presenta: el de Ajustes, si no el del chat con el que entrenaste, si no uno genérico.
-export const ownerNameOf = (cfg, profile = null) => cfg?.ownerName?.trim() || profile?.me?.trim() || DEFAULT_OWNER_NAME;
+export { DEFAULT_OWNER_NAME, ownerNameOf } from "./owner.js";
 
 export function loadConfig() {
   let saved = {};

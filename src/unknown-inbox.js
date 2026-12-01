@@ -1,7 +1,5 @@
 // Bandeja de desconocidos: quién te escribió sin estar en Contactos, sus últimos mensajes y qué decidiste.
-// Persiste en un JSON; `createUnknownInbox(file)` permite testearlo sin tocar data/.
-import fs from "node:fs";
-import path from "node:path";
+// Solo las reglas: dónde se guarda lo decide el adaptador (src/adapters/unknown-inbox-file.js).
 
 export const EXTRA_MESSAGES = 5;  // después del primero, cuántos mensajes más se le guardan a cada desconocido
 export const KEPT_MESSAGES = 30;  // tope de seguridad de la charla guardada (mensajes de él + tuyos)
@@ -29,19 +27,23 @@ export const unanswered = (e) => {
   return e.messages.slice(lastMine + 1).filter(isTheirs);
 };
 
-export function createUnknownInbox(file, { now = Date.now } = {}) {
-  let data = {};
-  try { data = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
+/**
+ * Puerto de salida: dónde se persiste la bandeja.
+ * @typedef {object} InboxStorage
+ * @property {() => Record<string, UnknownEntry>} load
+ * @property {(data: Record<string, UnknownEntry>) => void} save
+ */
+
+/** @param {InboxStorage & { now?: () => number }} deps */
+export function createUnknownInbox({ load, save: persist, now = Date.now }) {
+  const data = load() ?? {};
   // Datos de antes de guardar tus respuestas: los ya respondidos no tienen que figurar como "sin contestar".
   for (const e of Object.values(data)) {
     if (e.status === "replied" && !e.messages.some((m) => m.from === "me")) {
       e.messages.push({ text: "(respuesta enviada)", at: e.lastAt, from: "me" });
     }
   }
-  const save = () => {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(data, null, 2));
-  };
+  const save = () => persist(data);
 
   return {
     /**

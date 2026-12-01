@@ -5,14 +5,18 @@ Este documento explica cómo funciona el bot por dentro. Para una visión genera
 ## Vista general
 
 ```
-WhatsApp ◄─► adapters/whatsapp.js ──► conversation.js ──► responder.js ──► llm.js ──► modelo
+WhatsApp ◄─► adapters/whatsapp.js ──► conversation.js ──► responder.js ──► (puerto chat) ──► llm.js ──► modelo
             (adaptador: Messenger)      (núcleo)    │            │
-                                          │         │            └─ style.js, lexicon.js, allowlist.js, topics.js
-data/history.json ◄─ adapters/history-file.js       ├─ message-buffer.js (debounce, pausa manual)
-            (adaptador: HistoryStore)               ├─ followup.js       (seguimientos)
+                                          │         │            ├─ (puerto load) ◄─ adapters/style-files.js ◄─ data/style-*.json, about-me.md
+data/history.json ◄─ adapters/history-file.js       │            └─ style.js, lexicon.js, allowlist.js, topics.js (puros)
+            (adaptador: HistoryStore)               ├─ message-buffer.js (debounce, pausa manual)
+                                                    ├─ followup.js       (seguimientos)
                                                     └─ pacing.js         (ritmo de envío)
 
-bot.js = composition root: conecta núcleo + adaptadores y expone estado/eventos al panel.
+Desconocidos: unknown-service.js ──► unknown-inbox.js (reglas) ◄─ adapters/unknown-inbox-file.js ◄─ data/unknown-inbox.json
+                                └──► greeter.js (prompt)      ◄─ adapters/greeter-file.js       ◄─ data/greeter.json
+
+bot.js = composition root: elige los adaptadores, conecta el núcleo y expone estado/eventos al panel.
 
 Panel web (web/) ──► Express (server.js) ──► config.js / bot.js / routes/
 ```
@@ -59,10 +63,14 @@ El **asistente de bienvenida** no usa el corpus del chat exportado: su prompt sa
 | `conversation.js` | Núcleo independiente de la plataforma: lote de mensajes, temas sensibles, respuesta, envío, seguimientos y pausas. Define los puertos `Messenger` y `HistoryStore`. |
 | `adapters/whatsapp.js` | Adaptador de WhatsApp (Baileys): conexión, reconexión, traducción de mensajes entrantes y envío. |
 | `adapters/history-file.js` | Adaptador de historial en `data/history.json`. |
+| `adapters/style-files.js` | Adaptador del estilo entrenado: perfil, corpus, léxico y "Datos sobre vos" en `data/`. Implementa el `load` del responder. |
+| `adapters/greeter-file.js` | Adaptador de las instrucciones y reglas del asistente de bienvenida (`data/greeter.json`). |
+| `adapters/unknown-inbox-file.js` | Adaptador de la bandeja de desconocidos (`data/unknown-inbox.json`). |
 | `config.js` | Carga, fusión con valores por defecto y guardado de `data/config.json`. |
-| `responder.js` | Armado del prompt, llamada al modelo y control de fidelidad (guard). |
+| `responder.js` | Armado del prompt, llamada al modelo y control de fidelidad (guard). Sin I/O: recibe `ResponderDeps` (`getConfig`, `chat`, `load`, `random`, `now`). |
 | `llm.js` | Cliente HTTP para cualquier API compatible con OpenAI. |
-| `style.js` | Importación de exports de chat, perfil de estilo y ejemplos. |
+| `style.js` | Parseo de exports de chat y cálculo del perfil de estilo (`buildProfile`). Funciones puras. |
+| `owner.js` | Nombre con el que el bot se presenta (`ownerNameOf`). Funciones puras. |
 | `lexicon.js` / `allowlist.js` | Léxico del dueño y palabras extra permitidas por el dueño. |
 | `topics.js` | Detección de temas sensibles por palabras clave. |
 | `intents.js` | Situaciones típicas (saludos, cariño, etc.) con las respuestas reales del dueño como ejemplo para el modelo. |
@@ -74,8 +82,8 @@ El **asistente de bienvenida** no usa el corpus del chat exportado: su prompt sa
 | `simulator.js` / `routes/simulate.js` | Simula conversaciones y seguimientos sin enviar nada por WhatsApp. |
 | `routes/contacts.js` | Verificación de que un número existe en WhatsApp. |
 | `routes/vocabulary.js` | Alta y baja de palabras permitidas. |
-| `unknown-inbox.js` / `unknown-service.js` | Bandeja de desconocidos y decisiones (aceptar, rechazar, agendar). |
-| `greeter.js` | Asistente de bienvenida para desconocidos: prompt propio con instrucciones y reglas. |
+| `unknown-inbox.js` / `unknown-service.js` | Reglas de la bandeja de desconocidos (sin disco: puerto `InboxStorage`) y decisiones (aceptar, rechazar, agendar). |
+| `greeter.js` | Asistente de bienvenida para desconocidos: prompt propio con instrucciones y reglas. Sin I/O: recibe `GreeterDeps`. |
 | `routes/unknown.js` | API de la bandeja y del asistente de bienvenida. |
 
 ## Decisiones de diseño
@@ -87,10 +95,11 @@ El **asistente de bienvenida** no usa el corpus del chat exportado: su prompt sa
 - **Respuestas en partes**. El modelo puede devolver varios mensajes. `limitParts` respeta el máximo de `burst` uniendo el excedente en el último, para no perder contenido.
 - **Reconexión**. Si la conexión se cae, el bot reintenta con espera creciente (`scheduleReconnect`).
 - **Puertos y adaptadores**. El núcleo (`conversation.js`) no sabe qué plataforma usa: recibe mensajes neutros (`receive`) y habla hacia afuera por los puertos `Messenger` y `HistoryStore`. Para sumar Telegram, Discord o una API REST se escribe un adaptador nuevo en `src/adapters/` que implemente `Messenger` y llame a `receive`, y se conecta en `bot.js`.
+  El resto del núcleo sigue la misma regla: `responder.js`, `greeter.js`, `unknown-inbox.js`, `style.js` y `simulator.js` no importan `fs`, `config.js` ni `llm.js`. Lo que necesitan de afuera (config, modelo, archivos) llega por parámetros, y **solo `bot.js` decide qué implementación usar** (`reply` y `greet` son `respond` y `generateGreeting` ya conectados; `server.js` los toma de ahí). Para cambiar dónde se guarda algo (otra carpeta, una base de datos) alcanza con un adaptador nuevo en `src/adapters/` y cambiar una línea en `bot.js`.
 
 ## Tests
 
-Hay 10 archivos en `test/` que cubren la lógica pura: léxico, teléfonos, ritmo, seguimientos, respuestas, temas, intenciones y simulador. `test/conversation.test.js` prueba el flujo completo del núcleo con adaptadores en memoria. No hay tests de `adapters/whatsapp.js`, porque depende de WhatsApp y de la red.
+Hay 10 archivos en `test/` que cubren la lógica pura: léxico, teléfonos, ritmo, seguimientos, respuestas, temas, intenciones y simulador. `test/conversation.test.js` prueba el flujo completo del núcleo con adaptadores en memoria, y la bandeja de desconocidos también se prueba en memoria. Los adaptadores de archivos se prueban con carpetas temporales (`createStyleFiles({ dir })`, `createUnknownInboxFile(file)`, `createGreeterStore(file)`). No hay tests de `adapters/whatsapp.js`, porque depende de WhatsApp y de la red.
 
 ## Limitaciones conocidas
 

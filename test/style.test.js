@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseText, participants, buildExamples, statsOf, buildCorpus } from "../src/style.js";
+import { parseText, participants, buildExamples, statsOf, buildCorpus, buildProfile } from "../src/style.js";
+import { createStyleFiles } from "../src/adapters/style-files.js";
 
 const msg = (who, text) => ({ who, text });
 
@@ -77,34 +78,29 @@ test("buildCorpus ignora tandas de Lucas que no responden a nadie", () => {
   assert.deepEqual(buildCorpus([msg("Lucas", "hola"), msg("Ana", "hey")], "Lucas"), []);
 });
 
-// saveProfile/load* escriben en data/ relativo al cwd: se aíslan en una carpeta temporal.
-test("saveProfile guarda perfil, corpus y léxico, y load* los devuelve", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "style-"));
-  const prev = process.cwd();
-  process.chdir(dir);
-  try {
-    const { saveProfile, loadProfile, loadCorpus, loadLexicon } = await import("../src/style.js?isolated");
-    assert.equal(loadProfile(), null); // sin archivos todavía
-    const msgs = [msg("Ana", "hola"), msg("Lucas", "buenas"), msg("Ana", "todo bien?"), msg("Lucas", "sí, vos?")];
-    const profile = saveProfile(msgs, "Lucas");
-    assert.equal(profile.me, "Lucas");
-    assert.equal(profile.usedMessages, 4);
-    assert.equal(profile.pairs, 2);
-    assert.deepEqual(loadProfile(), profile);
-    assert.equal(loadCorpus().length, 2);
-    assert.ok(loadLexicon());
-  } finally { process.chdir(prev); }
+test("buildProfile + style-files guardan perfil, corpus y léxico, y load* los devuelve", () => {
+  const files = createStyleFiles({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "style-")) });
+  assert.equal(files.loadProfile(), null); // sin archivos todavía
+  const msgs = [msg("Ana", "hola"), msg("Lucas", "buenas"), msg("Ana", "todo bien?"), msg("Lucas", "sí, vos?")];
+  const profile = files.saveProfile(buildProfile(msgs, "Lucas"));
+  assert.equal(profile.me, "Lucas");
+  assert.equal(profile.usedMessages, 4);
+  assert.equal(profile.pairs, 2);
+  assert.deepEqual(files.loadProfile(), profile);
+  assert.equal(files.loadCorpus().length, 2);
+  assert.ok(files.loadLexicon());
 });
 
-test("saveProfile usa solo los últimos N mensajes", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "style-"));
-  const prev = process.cwd();
-  process.chdir(dir);
-  try {
-    const { saveProfile } = await import("../src/style.js?lastn");
-    const msgs = [msg("Ana", "viejo"), msg("Lucas", "viejo"), msg("Ana", "nuevo"), msg("Lucas", "nuevo")];
-    assert.equal(saveProfile(msgs, "Lucas", 2).usedMessages, 2);
-  } finally { process.chdir(prev); }
+test("buildProfile usa solo los últimos N mensajes", () => {
+  const msgs = [msg("Ana", "viejo"), msg("Lucas", "viejo"), msg("Ana", "nuevo"), msg("Lucas", "nuevo")];
+  assert.equal(buildProfile(msgs, "Lucas", 2).profile.usedMessages, 2);
+});
+
+test("style-files guarda y relee Datos sobre vos, y load() junta todo", () => {
+  const files = createStyleFiles({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "style-")), allowlist: { list: () => ["holuu"] } });
+  assert.equal(files.readAbout(), "");
+  files.writeAbout("estudio sistemas");
+  assert.deepEqual(files.load(), { about: "estudio sistemas", profile: null, corpus: null, lexicon: null, allowlist: ["holuu"] });
 });
 
 test("parseText quita la marca de mensaje editado (inglés y español)", () => {

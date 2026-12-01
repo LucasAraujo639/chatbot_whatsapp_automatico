@@ -1,12 +1,8 @@
 // Asistente de bienvenida para desconocidos. No usa el estilo entrenado con chats exportados:
-// se "entrena" con instrucciones propias y reglas "si te dicen X → respondé Y" (ver data/greeter.json).
-import fs from "node:fs";
-import path from "node:path";
-import { chat } from "./llm.js";
-import { loadProfile } from "./style.js";
-import { getConfig, ownerNameOf, DEFAULT_OWNER_NAME } from "./config.js";
+// se "entrena" con instrucciones propias y reglas "si te dicen X → respondé Y" (las guarda src/adapters/greeter-file.js).
+// Sin disco ni red: todo llega por `deps` (ver GreeterDeps).
+import { ownerNameOf, DEFAULT_OWNER_NAME } from "./owner.js";
 
-export const GREETER_FILE = "data/greeter.json";
 export const MAX_RULES = 40;
 const MAX_TEXT = 2000;
 
@@ -20,20 +16,6 @@ export function sanitizeGreeter(raw = {}) {
     .slice(0, MAX_RULES);
   return { instructions: clean(raw.instructions, 4000), rules };
 }
-
-export function createGreeterStore(file = GREETER_FILE) {
-  return {
-    load() { try { return sanitizeGreeter(JSON.parse(fs.readFileSync(file, "utf8"))); } catch { return sanitizeGreeter(); } },
-    save(raw) {
-      const data = sanitizeGreeter(raw);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, JSON.stringify(data, null, 2));
-      return data;
-    },
-  };
-}
-
-export const greeterStore = createGreeterStore();
 
 // Prompt puro (sin I/O) para poder testearlo.
 export function buildGreeterPrompt({ instructions = "", rules = [], name = DEFAULT_OWNER_NAME } = {}) {
@@ -53,20 +35,28 @@ REGLAS:
 // y con un maxTokens chico devuelven el mensaje cortado o vacío.
 export const GREETER_MIN_TOKENS = 1024;
 
-const defaultDeps = { getConfig, chat, load: () => greeterStore.load(), profile: loadProfile };
+/**
+ * Puertos de salida del asistente. Se conectan en el composition root (src/bot.js).
+ * @typedef {object} GreeterDeps
+ * @property {() => object} getConfig
+ * @property {(provider: object, system: string, messages: Array<{ role: string, content: string }>) => Promise<string>} chat
+ * @property {() => { instructions: string, rules: Array<{ when: string, reply: string }> }} load  Instrucciones y reglas guardadas.
+ * @property {() => object|null} [profile]  Perfil de estilo (para el nombre del dueño).
+ */
 
 /**
  * Texto que se le mandaría a un desconocido.
  * @param {string[]} texts  Sus últimos mensajes (del más viejo al más nuevo).
+ * @param {GreeterDeps} deps
  */
-export async function draftGreeting(texts, deps = defaultDeps) {
+export async function draftGreeting(texts, deps) {
   const cfg = deps.getConfig();
   if (cfg.unknownInbox?.mode !== "ai") return cfg.unknownInbox?.fixedText ?? "";
   return generateGreeting(texts, deps);
 }
 
 /** Siempre usa el asistente (lo usa también el botón "Probar"). */
-export async function generateGreeting(texts, deps = defaultDeps) {
+export async function generateGreeting(texts, deps) {
   const cfg = deps.getConfig();
   const system = buildGreeterPrompt({ ...deps.load(), name: ownerNameOf(cfg, deps.profile?.()) });
   const provider = { ...cfg.provider, maxTokens: Math.max(cfg.provider.maxTokens ?? 0, GREETER_MIN_TOKENS) };
