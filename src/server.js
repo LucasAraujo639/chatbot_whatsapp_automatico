@@ -10,9 +10,37 @@ import contactsRouter from "./routes/contacts.js";
 import { createVocabularyRouter } from "./routes/vocabulary.js";
 import { allowlist } from "./allowlist.js";
 import { publicConfig, withoutMaskedKey, resolveProvider } from "./provider-config.js";
+import { can, createUserStore, createSessionStore, createThrottle } from "./auth.js";
+import { createAuth } from "./routes/auth.js";
 
 const app = express();
+app.disable("x-powered-by");
+// Detrás de un proxy con HTTPS (nginx, Caddy, Cloudflare…): TRUST_PROXY=1 para que req.ip y req.secure
+// (cookie Secure, límite de intentos por IP) usen los datos del proxy. Sin proxy, dejalo vacío.
+if (process.env.TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.TRUST_PROXY) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY);
+app.use((_, res, next) => {
+  res.set({
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  });
+  next();
+});
 app.use(express.json({ limit: "20mb" }));
+
+// Autenticación: todo /api pide sesión salvo /api/auth/login. Los permisos por rol están en src/auth.js.
+const users = createUserStore();
+const auth = createAuth({
+  users,
+  sessions: createSessionStore(),
+  ipThrottle: createThrottle({ max: 20 }),
+  userThrottle: createThrottle({ max: 5 }),
+});
+app.use("/api", auth.csrf);
+app.use("/api/auth", auth.authRouter);
+app.use("/api", auth.authenticate, auth.authorize);
+app.use("/api/users", auth.usersRouter);
 
 const publicCfg = () => publicConfig(getConfig());
 const profileSummary = (p) => (({ me, stats, pairs, vocabulary }) => ({ me, stats, pairs, vocabulary }))(p || {});
@@ -25,19 +53,25 @@ const contactStyles = () => {
     return [id, own ? profileSummary(own) : null];
   }));
 };
-const snapshot = () => ({ connection: state.connection, qr: state.qr, log: state.log, config: publicCfg(), allowedWords: allowlist.list(), unknown: unknownInbox.list(), profile: profileSummary(styleFiles.loadProfile()), contactStyles: contactStyles() });
+// El QR vincula la cuenta de WhatsApp: solo lo ve un admin.
+const snapshot = (user) => ({ connection: state.connection, qr: can(user?.role, "admin") ? state.qr : null, log: state.log, config: publicCfg(), allowedWords: allowlist.list(), unknown: unknownInbox.list(), profile: profileSummary(styleFiles.loadProfile()), contactStyles: contactStyles() });
 
-app.get("/api/state", (_, res) => res.json(snapshot()));
+app.get("/api/state", (req, res) => res.json(snapshot(req.user)));
 app.get("/api/events", (req, res) => {
   res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
-  const send = () => res.write(`data: ${JSON.stringify(snapshot())}\n\n`);
+  // Si la sesión se cierra o el usuario se borra, el canal en vivo se corta en el próximo envío.
+  const send = () => {
+    const user = auth.currentUser(req);
+    if (!user) { events.off("update", send); return res.end(); }
+    res.write(`data: ${JSON.stringify(snapshot(user))}\n\n`);
+  };
   send();
   events.on("update", send);
   req.on("close", () => events.off("update", send));
 });
 
 app.put("/api/config", (req, res) => {
-  updateConfig(withoutMaskedKey(req.body));
+  updateConfig(withoutMaskedKey(req.body, getConfig().provider));
   events.emit("update");
   res.json(publicCfg());
 });
@@ -86,10 +120,14 @@ app.use("/api/unknown", createUnknownRouter({
 
 app.use(express.static("web/dist"));
 const PORT = process.env.PORT || 3001;
+// Por defecto solo acepta conexiones de esta máquina. Para publicarlo, ponelo detrás de un proxy con HTTPS
+// (y HOST=127.0.0.1), o usá HOST=0.0.0.0 si el proxy está en otra máquina.
+const HOST = process.env.HOST || "127.0.0.1";
+if (!users.count()) console.warn("⚠️  No hay usuarios del panel. Creá el primero con: npm run user -- <usuario> admin");
 // WhatsApp arranca recién cuando el puerto quedó tomado: si ya hay otra instancia corriendo, esta se va
 // sin conectarse (dos instancias con la misma sesión se la pisan entre sí: error 440 y desconexiones).
-app.listen(PORT, () => {
-  console.log(`Panel API en http://localhost:${PORT}`);
+app.listen(PORT, HOST, () => {
+  console.log(`Panel API en http://${HOST}:${PORT}`);
   startBot().catch((e) => console.error(e));
 }).on("error", (e) => {
   if (e.code !== "EADDRINUSE") throw e;
