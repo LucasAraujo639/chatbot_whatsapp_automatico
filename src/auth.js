@@ -19,11 +19,14 @@ const PERMISSIONS = { admin: ["read", "operate", "admin"], operador: ["read", "o
 export const can = (role, permission) => PERMISSIONS[role]?.includes(permission) ?? false;
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
-const ADMIN_ONLY = ["/users", "/llm", "/logout", "/reconnect"]; // rutas relativas a /api
+const ADMIN_ONLY = ["/users", "/llm", "/logout", "/reconnect", "/instagram/reconnect"]; // rutas relativas a /api
+// Datos de conexión de Instagram (token, app secret): como la API key del modelo, solo un admin.
+const INSTAGRAM_CONNECTION = ["accessToken", "appSecret", "verifyToken", "accountId", "apiVersion"];
 /** Permiso que pide un pedido a la API (`path` relativo a /api). */
 export function requiredPermission(method, reqPath, body) {
   if (ADMIN_ONLY.some((p) => reqPath === p || reqPath.startsWith(p + "/"))) return "admin";
   if (reqPath === "/config" && body?.provider !== undefined) return "admin"; // modelo y API key
+  if (reqPath === "/instagram/config" && INSTAGRAM_CONNECTION.some((k) => body?.[k] !== undefined)) return "admin";
   return SAFE_METHODS.has(method) ? "read" : "operate";
 }
 export const isSafeMethod = (method) => SAFE_METHODS.has(method);

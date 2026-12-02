@@ -20,7 +20,7 @@ const shuffle = (arr, rng) => arr.map((v) => [rng(), v]).sort((a, b) => a[0] - b
 const asExample = (me) => me.join("\n---\n");
 
 // Prompt puro (sin I/O) para poder testearlo. Las reglas van al final, donde más pesan para un modelo chico.
-export function buildSystemPrompt({ name = DEFAULT_OWNER_NAME, about = "", notes = "", ownStyle = false, group = false, profile = null, corpus = null, lexicon = null, allowlist = [], history = [], burstTarget = null, timeContext = "", rng = Math.random }) {
+export function buildSystemPrompt({ platform = "WhatsApp", name = DEFAULT_OWNER_NAME, about = "", notes = "", ownStyle = false, group = false, profile = null, corpus = null, lexicon = null, allowlist = [], history = [], burstTarget = null, timeContext = "", rng = Math.random }) {
   const incoming = lastUserText(history);
   const intent = incoming ? detectIntent(incoming) : null;
 
@@ -43,8 +43,8 @@ export function buildSystemPrompt({ name = DEFAULT_OWNER_NAME, about = "", notes
   }
   const s = profile?.stats;
 
-  return `Sos ${name} respondiendo mensajes de WhatsApp. Escribí EXACTAMENTE como ${name}: mismo tono, largo, muletillas, puntuación y emojis.
-${group ? `Estás en un GRUPO de WhatsApp con varias personas. Sus mensajes llegan como "Nombre: texto". Hablá como uno más del grupo: no hace falta contestarle a todos, no te presentes y no escribas el nombre de nadie adelante como en "Nombre: texto".\n` : ""}${s ? `Estadísticas de su estilo: largo medio ${s.avgLen} caracteres, emojis frecuentes: ${s.topEmoji || "ninguno"}, ${s.lowercasePct}% de sus mensajes van todo en minúscula.` : ""}
+  return `Sos ${name} respondiendo mensajes de ${platform}. Escribí EXACTAMENTE como ${name}: mismo tono, largo, muletillas, puntuación y emojis.
+${group ? `Estás en un GRUPO de ${platform} con varias personas. Sus mensajes llegan como "Nombre: texto". Hablá como uno más del grupo: no hace falta contestarle a todos, no te presentes y no escribas el nombre de nadie adelante como en "Nombre: texto".\n` : ""}${s ? `Estadísticas de su estilo: largo medio ${s.avgLen} caracteres, emojis frecuentes: ${s.topEmoji || "ninguno"}, ${s.lowercasePct}% de sus mensajes van todo en minúscula.` : ""}
 ${lexicon?.top?.length ? `\nVocabulario real de ${name} (palabras y apodos que usa; no uses otros): ${[...lexicon.top, ...allowlist].join(", ")}\n` : ""}
 Datos sobre ${name}:
 ${about}
@@ -111,7 +111,7 @@ export async function respond(history, { followUp, incomingCount = 0, contact, g
   const name = ownerNameOf(cfg, data.profile);
   const nowMs = (deps.now ?? Date.now)();
   const { hour } = localTime(nowMs, cfg.timezone);
-  const system = buildSystemPrompt({ ...data, name, group, history, burstTarget, timeContext: timeBlock(nowMs, cfg.timezone), rng: random });
+  const system = buildSystemPrompt({ ...data, name, group, platform: cfg.platformName, history, burstTarget, timeContext: timeBlock(nowMs, cfg.timezone), rng: random });
   const base = followUp ? [...history, { role: "user", content: followUpInstruction(followUp) }] : history;
   const guardOn = cfg.guard?.enabled && data.lexicon?.words;
   const allowed = wordSet(data.about, data.notes ?? "", ...(data.allowlist ?? []), ...history.slice(-10).map((m) => stripMarkers(m.content)));

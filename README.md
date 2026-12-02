@@ -1,6 +1,6 @@
 # contestador-automatico
 
-Bot de WhatsApp que responde mensajes en nombre del dueño, imitando su forma de escribir. Solo contesta a los contactos que el dueño habilita, y se controla desde un panel web.
+Bot que responde mensajes de **WhatsApp** y de **Instagram** (DMs) en nombre del dueño, imitando su forma de escribir. Solo contesta a los contactos que el dueño habilita, y se controla desde un panel web. Cada plataforma es un mundo aparte (contactos, historial, bandeja y estilo propios) que comparte el mismo núcleo.
 
 Si acabás de llegar al proyecto, leé primero esta página. El flujo técnico detallado está en [docs/arquitectura.md](docs/arquitectura.md).
 
@@ -91,6 +91,23 @@ El mismo comando sirve para recuperar el acceso: si el usuario ya existe, le cam
 
 Los permisos se definen en `src/auth.js`; las rutas de login y de usuarios, en `src/routes/auth.js`. Los usuarios (con la contraseña hasheada con scrypt) se guardan en `data/users.json` y las sesiones en `data/sessions.json`, donde solo queda el hash del token.
 
+## Instagram
+
+El panel tiene un selector **WhatsApp | Instagram** arriba a la derecha. Instagram usa la API oficial de Meta (no tu usuario y contraseña), así que hace falta:
+
+1. Una cuenta de Instagram **Profesional** (empresa o creador).
+2. Una app en [developers.facebook.com](https://developers.facebook.com) con el producto **Instagram → API con inicio de sesión de Instagram** y los permisos `instagram_business_basic` e `instagram_business_manage_messages`. Desde ahí se genera el token de acceso de tu cuenta.
+3. Una URL pública con HTTPS para el webhook. En tu compu: `ngrok http 3001` (o cloudflared) y usá `https://<tu-túnel>/webhooks/instagram`.
+4. En el panel, con Instagram elegido: **Ajustes → Conexión con Instagram**, pegá el token, el app secret y un verify token inventado. En Meta, en Webhooks, suscribí el campo `messages` con esa URL y ese verify token.
+
+Cómo se usa:
+
+- Quien te escribe cae en **Desconocidos** de Instagram. Desde ahí lo aceptás y, con **Agregar a contactos**, el bot le empieza a contestar (Instagram no deja buscar a alguien por @usuario).
+- El estilo se entrena aparte en **Entrenamiento**, con el export de Instagram (*Descargar tu información → Mensajes → JSON*, archivo `message_1.json` de cada chat). No cambia el estilo de WhatsApp.
+- Instagram solo deja escribirle a alguien hasta **24 h** después de su último mensaje: los seguimientos con esperas más largas fallan (queda en el log).
+- Mientras la app de Meta esté en modo desarrollo, solo te llegan mensajes de cuentas con un rol en la app.
+- Arranca en modo prueba (`dryRun`), igual que WhatsApp. El modelo (pestaña Modelo) es el mismo para las dos plataformas.
+
 ### Publicarlo en internet
 
 - El servidor escucha solo en `127.0.0.1`. Poné delante un proxy con HTTPS, como Caddy o nginx, y configurá `TRUST_PROXY=1`. Así la cookie sale con `Secure` y el límite de intentos de login usa la IP real.
@@ -104,7 +121,7 @@ src/        Lógica del bot y de la API (ver docs/arquitectura.md)
 web/        Panel de control en React + Vite
 test/       Tests unitarios (node --test)
 scripts/    Herramientas auxiliares (build-style.js)
-data/       Configuración, perfiles e historial (no versionado)
+data/       Configuración, perfiles e historial (no versionado); data/instagram/ para Instagram
 auth/       Sesión de WhatsApp (no versionado)
 docs/       Documentación técnica
 ```

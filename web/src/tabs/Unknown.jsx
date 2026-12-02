@@ -1,8 +1,13 @@
 import { Fragment, useEffect, useState } from 'react'
-import { api } from '../api'
+import { usePlatform } from '../platform'
 
-const FILTERS = [['pending', 'Pendientes'], ['replied', 'Respondidos'], ['done', 'Listos'], ['rejected', 'Rechazados'], ['saved', 'Agendados']]
-const STATUS_LABEL = { pending: 'pendiente', replied: 'respondido', done: 'listo', rejected: 'rechazado', saved: 'agendado' }
+// "Agendar" en WhatsApp guarda el número en la agenda del teléfono; en Instagram lo suma a Contactos de Instagram.
+const TEXT = {
+  whatsapp: { saved: 'Agendados', savedOne: 'agendado', save: 'Agendar', nameLabel: 'Nombre para tu agenda', namePh: 'Cómo querés agendarlo', confirm: 'Guardar en agenda', ok: 'Guardado en tu agenda', where: 'Contactos ni en tu agenda' },
+  instagram: { saved: 'En contactos', savedOne: 'en contactos', save: 'Agregar a contactos', nameLabel: 'Nombre del contacto', namePh: 'Cómo querés llamarlo', confirm: 'Agregar a contactos', ok: 'Agregado a Contactos (activado: el bot ya le contesta)', where: 'Contactos de Instagram' },
+}
+const filtersOf = (t) => [['pending', 'Pendientes'], ['replied', 'Respondidos'], ['done', 'Listos'], ['rejected', 'Rechazados'], ['saved', t.saved]]
+const statusLabel = (t) => ({ pending: 'pendiente', replied: 'respondido', done: 'listo', rejected: 'rechazado', saved: t.savedOne })
 const time = (t) => new Date(t).toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 const path = (id) => `/unknown/${encodeURIComponent(id)}`
 const MAX_THEIRS = 6 // el primer mensaje + 5 más (ver EXTRA_MESSAGES en src/unknown-inbox.js)
@@ -19,6 +24,26 @@ function Avatar({ url, name, large }) {
   if (!url || broken) return <span className={cls} title="Sin foto (o no la comparte)">{initials(name)}</span>
   const img = <img className={cls} src={url} alt={name || 'Foto de perfil'} referrerPolicy="no-referrer" onError={() => setBroken(true)} />
   return large ? <a href={url} target="_blank" rel="noreferrer">{img}</a> : img
+}
+
+// Lo que Instagram deja ver del perfil: usuario, seguidores y si se siguen.
+function InstagramProfile({ e, p, loading }) {
+  const ig = p?.instagram
+  const yesNo = (v) => (v === null || v === undefined ? (loading ? '…' : 'No se sabe') : v ? 'Sí' : 'No')
+  const rows = [
+    ['Usuario', ig?.username ? <a key="u" href={`https://instagram.com/${ig.username}`} target="_blank" rel="noreferrer">@{ig.username}</a> : e.pushName ? '@' + e.pushName : loading ? '…' : 'No se pudo obtener'],
+    ['Nombre', ig?.name || (loading ? '…' : 'No puso nombre')],
+    ['Seguidores', ig?.followers ?? (loading ? '…' : 'No se sabe')],
+    ['Te sigue', yesNo(ig?.followsYou)],
+    ['Lo seguís', yesNo(ig?.youFollow)],
+    ['Te escribió', `por primera vez el ${time(e.firstAt)}`],
+  ]
+  return (
+    <div className="profile">
+      <Avatar url={p?.photoUrl} name={ig?.name || e.pushName} large />
+      <dl>{rows.map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v}</dd></Fragment>)}</dl>
+    </div>
+  )
 }
 
 // Lo que WhatsApp deja ver del perfil, para reconocer a la persona antes de agendarla.
@@ -47,6 +72,9 @@ function Profile({ e, p, loading }) {
 
 // Una persona de la bandeja: últimos mensajes, aceptar (con vista previa editable) o rechazar (y agendar).
 function Entry({ e, s, notify }) {
+  const { api, key: platform, name: platformName } = usePlatform()
+  const t = TEXT[platform]
+  const isWhatsApp = platform === 'whatsapp'
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState(null) // texto a enviar; null = sin vista previa
   const [busy, setBusy] = useState(false)
@@ -86,7 +114,7 @@ function Entry({ e, s, notify }) {
         <div style={{ minWidth: 0 }}>
           <h2 style={{ margin: 0 }}>{e.number ? '+' + e.number : e.label}{e.pushName && <span className="hint"> · {e.pushName}</span>}</h2>
           <p className="hint" style={{ margin: 0 }}>
-            {time(e.lastAt)} · {STATUS_LABEL[e.status]} · {e.messages.length} mensaje{e.messages.length === 1 ? '' : 's'}
+            {time(e.lastAt)} · {statusLabel(t)[e.status]} · {e.messages.length} mensaje{e.messages.length === 1 ? '' : 's'}
             {e.status === 'replied' && toAnswer > 0 && <b> · {toAnswer} sin contestar</b>}
           </p>
           {!open && !done && <p className="one-line" style={{ margin: '6px 0 0' }}>{last?.from === 'me' ? 'Vos: ' : ''}“{last?.text}”</p>}
@@ -104,13 +132,13 @@ function Entry({ e, s, notify }) {
 
       {open && (
         <>
-          <Profile e={e} p={profile} loading={loadingProfile} />
-          {!connected && !profile && <p className="hint" style={{ marginTop: 6 }}>Conectá WhatsApp para ver la foto y la info de su perfil.</p>}
+          {isWhatsApp ? <Profile e={e} p={profile} loading={loadingProfile} /> : <InstagramProfile e={e} p={profile} loading={loadingProfile} />}
+          {!connected && !profile && <p className="hint" style={{ marginTop: 6 }}>Conectá {platformName} para ver la foto y la info de su perfil.</p>}
           <div className="chat" style={{ height: 'auto', maxHeight: 300, marginTop: 10 }}>
             {e.messages.map((m, i) => <div key={i} className={'bubble ' + (theirs(m) ? 'bot' : 'contact')} title={time(m.at)}>{m.text}</div>)}
           </div>
           {done && <p className="hint">Marcado como listo: lo que mande se guarda acá pero no queda pendiente. Para contestarle o quitarlo, desmarcá <b>Listo</b>.</p>}
-          {full && <p className="hint">Llegó al máximo de {MAX_THEIRS} mensajes: lo que mande ahora ya no se guarda acá (seguí desde WhatsApp).</p>}
+          {full && <p className="hint">Llegó al máximo de {MAX_THEIRS} mensajes: lo que mande ahora ya no se guarda acá (seguí desde {platformName}).</p>}
         </>
       )}
 
@@ -131,7 +159,7 @@ function Entry({ e, s, notify }) {
           <button className="primary" disabled={busy} onClick={preview}>{ai ? 'Aceptar (generar mensaje)' : 'Aceptar'}</button>
           <button disabled={busy} onClick={writeOwn}>Escribir yo</button>
           {e.status === 'pending' && <button disabled={busy} onClick={() => run(() => api(path(e.id) + '/reject', 'POST'), 'Rechazado: no se envía nada')}>Rechazar</button>}
-          {!saving && <button disabled={busy} onClick={() => { setSaving(true); setOpen(true) }}>Agendar</button>}
+          {!saving && <button disabled={busy} onClick={() => { setSaving(true); setOpen(true) }}>{t.save}</button>}
         </div>
       )}
 
@@ -144,21 +172,21 @@ function Entry({ e, s, notify }) {
 
       {saving && e.status !== 'saved' && (
         <div className="row" style={{ marginTop: 10, marginBottom: 0, alignItems: 'flex-end' }}>
-          <label className="f">Nombre para tu agenda<input value={name} autoFocus onChange={(ev) => setName(ev.target.value)} placeholder="Cómo querés agendarlo" /></label>
+          <label className="f">{t.nameLabel}<input value={name} autoFocus onChange={(ev) => setName(ev.target.value)} placeholder={t.namePh} /></label>
           <button
             className="primary"
-            disabled={busy || !connected || !e.number || !name.trim()}
-            title={!e.number ? 'WhatsApp no dio el número real de este chat' : connected ? '' : 'Conectá WhatsApp primero'}
-            onClick={() => run(() => api(path(e.id) + '/save-contact', 'POST', { name }), 'Guardado en tu agenda')}
-          >Guardar en agenda</button>
+            disabled={busy || (isWhatsApp && !connected) || !e.number || !name.trim()}
+            title={!e.number ? `${platformName} no dio el número real de este chat` : connected || !isWhatsApp ? '' : 'Conectá WhatsApp primero'}
+            onClick={() => run(() => api(path(e.id) + '/save-contact', 'POST', { name }), t.ok)}
+          >{t.confirm}</button>
           <button disabled={busy} onClick={() => setSaving(false)}>Cancelar</button>
         </div>
       )}
-      {saving && !e.number && <p className="hint" style={{ marginTop: 6 }}>WhatsApp no dio el número real de este chat: no se puede agendar.</p>}
+      {saving && !e.number && <p className="hint" style={{ marginTop: 6 }}>{platformName} no dio el número real de este chat: no se puede agendar.</p>}
 
       {e.status !== 'pending' && !done && (e.status !== 'replied' || open) && (
         <div className="row" style={{ marginTop: 10, marginBottom: 0 }}>
-          {e.status === 'replied' && !saving && <button disabled={busy} onClick={() => setSaving(true)}>Agendar</button>}
+          {e.status === 'replied' && !saving && <button disabled={busy} onClick={() => setSaving(true)}>{t.save}</button>}
           <button className="danger" disabled={busy} onClick={() => confirm('¿Quitar de la bandeja? Si vuelve a escribir aparece como pendiente.') && run(() => api(path(e.id), 'DELETE'))}>Quitar</button>
         </div>
       )}
@@ -168,6 +196,7 @@ function Entry({ e, s, notify }) {
 
 // Entrenamiento del asistente de bienvenida: instrucciones + reglas "si te dicen X → respondé Y" + probar.
 function Greeter({ notify }) {
+  const { api } = usePlatform()
   const [g, setG] = useState(null)
   const [testText, setTestText] = useState('')
   const [testReply, setTestReply] = useState('')
@@ -241,6 +270,8 @@ function Settings({ cfg, save, notify }) {
 }
 
 export default function Unknown({ s, save, notify }) {
+  const { key: platform } = usePlatform()
+  const t = TEXT[platform]
   const [filter, setFilter] = useState('pending')
   const [settings, setSettings] = useState(false)
   const cfg = s.config.unknownInbox
@@ -263,9 +294,9 @@ export default function Unknown({ s, save, notify }) {
         <Settings cfg={cfg} save={save} notify={notify} />
       ) : (
         <>
-          <p className="hint">Gente que te escribe sin estar en Contactos ni en tu agenda. No se les contesta nada hasta que aceptes. Después del primer mensaje se guardan hasta 5 más, que podés contestar desde acá (generado o escrito por vos) desde <b>Respondidos</b>; tocá un chat para expandirlo. Marcá <b>Listo</b> en un respondido para darlo por terminado: pasa a <b>Listos</b>, queda compacto y aunque vuelva a escribir no pide respuesta. Qué se les manda al aceptar se configura en la rueda ⚙.{s.config.dryRun && ' Modo prueba activo: al aceptar no se envía, solo queda en el log.'}</p>
+          <p className="hint">Gente que te escribe sin estar en {t.where}. No se les contesta nada hasta que aceptes. Después del primer mensaje se guardan hasta 5 más, que podés contestar desde acá (generado o escrito por vos) desde <b>Respondidos</b>; tocá un chat para expandirlo. Marcá <b>Listo</b> en un respondido para darlo por terminado: pasa a <b>Listos</b>, queda compacto y aunque vuelva a escribir no pide respuesta. Qué se les manda al aceptar se configura en la rueda ⚙.{s.config.dryRun && ' Modo prueba activo: al aceptar no se envía, solo queda en el log.'}</p>
           <nav className="tabs">
-            {FILTERS.map(([k, l]) => <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{l} ({count(k)})</button>)}
+            {filtersOf(t).map(([k, l]) => <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{l} ({count(k)})</button>)}
           </nav>
           {items.length === 0 && <p className="hint">Nada por acá.</p>}
           {items.map((e) => <Entry key={e.id} e={e} s={s} notify={notify} />)}

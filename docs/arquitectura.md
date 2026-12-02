@@ -55,6 +55,25 @@ Los grupos tienen reglas propias (`src/group-chat.js`) y nunca pasan por el fluj
 - Temas sensibles pausan el grupo y te avisan; respeta `dryRun` y la pausa general. No hay seguimientos.
 - El historial va a `data/group-history.json`. Un grupo puede tener estilo propio y notas igual que un contacto (su id es la carpeta en `data/contacts/`).
 
+## Instagram
+
+Instagram es un segundo mundo que reutiliza el mismo núcleo con otros adaptadores. No comparte contactos, historial, bandeja, asistente de bienvenida ni estilo con WhatsApp.
+
+```
+Meta ──webhook──► routes/instagram-webhook.js ──► instagram-bot.js ──► adapters/instagram.js ──► conversation.js (mismo núcleo)
+                  (público, firma HMAC)          (composition root)    (Messenger: Graph API)        └─► onUnknown: unknown-service.js
+Panel ──► /api/instagram/* (routes/instagram.js) ──► instagram-bot.js           data/instagram/ (historial, bandeja, estilo, greeter)
+```
+
+- **Webhook** (`/webhooks/instagram`): `GET` responde el challenge si coincide el verify token; `POST` verifica `X-Hub-Signature-256` con el app secret sobre el cuerpo crudo (por eso se monta antes de `express.json` y de la auth), contesta 200 y procesa en segundo plano.
+- **Config**: vive en `config.instagram`. `instagram-config.js` arma la vista que usa el núcleo: la config general (modelo, tu nombre, zona horaria, ritmo, temas sensibles) con lo de Instagram encima, sin nada exclusivo de WhatsApp (`contacts`, `groups`, `ownerNumber`). Los contactos se guardan como `{ id (IGSID), username, name, enabled, paused }` y el núcleo los ve con `number = id`. El token y el app secret se enmascaran para el panel y solo un admin los cambia.
+- **Contactos**: el núcleo recibe un `findContact` por id (el de WhatsApp compara teléfonos). Quien no es contacto va a la bandeja de Instagram; "Agendar" ahí significa sumarlo a Contactos de Instagram.
+- **Ecos**: Instagram manda un eco (`is_echo`) de todo lo que sale de la cuenta. Los del bot se descartan por `message_id` o, si el eco llega antes de que la API devuelva el id, por texto + destinatario en una ventana corta. Los que escribiste vos desde la app llegan como `fromOwner` y activan la pausa manual.
+- **Ventana de 24 h**: el adaptador recuerda el último mensaje de cada persona y `send` falla con un error claro fuera de la ventana.
+- **Token**: al arrancar se valida (`GET /me`) y se renueva cada 7 días (`/refresh_access_token`); se revisa una vez por día.
+- **Avisos**: no hay número del dueño; los avisos (temas sensibles, bloqueos) quedan en el log de Instagram del panel.
+- **Prompts**: `responder.js` y `greeter.js` reciben `platformName` en la config ("WhatsApp" por defecto) para decir por dónde se habla.
+
 ## Desconocidos
 
 Quien escribe sin estar en `contacts` ni en la agenda del teléfono cae en la bandeja (`unknown-service.js` + `unknown-inbox.js`, persistida en `data/unknown-inbox.json`, con los últimos 10 mensajes). No se le contesta nada hasta que el dueño decide en la pestaña **Desconocidos**:
@@ -102,6 +121,10 @@ El **asistente de bienvenida** no usa el corpus del chat exportado: su prompt sa
 | `unknown-inbox.js` / `unknown-service.js` | Reglas de la bandeja de desconocidos (sin disco: puerto `InboxStorage`) y decisiones (aceptar, rechazar, agendar). |
 | `greeter.js` | Asistente de bienvenida para desconocidos: prompt propio con instrucciones y reglas. Sin I/O: recibe `GreeterDeps`. |
 | `routes/unknown.js` | API de la bandeja y del asistente de bienvenida. |
+| `instagram-bot.js` | Composition root de Instagram: el núcleo con los adaptadores de Instagram y `data/instagram/`. |
+| `instagram-config.js` | Vista de la config para Instagram (herencia de la general, contactos por id, secretos enmascarados). Funciones puras. |
+| `adapters/instagram.js` | Adaptador de la API de Instagram: webhooks → `IncomingMessage`, `Messenger` (envío, "escribiendo…"), ecos, ventana de 24 h, perfil y renovación del token. |
+| `routes/instagram.js` / `routes/instagram-webhook.js` | API del panel para Instagram (`/api/instagram/*`) y webhook público de Meta. |
 
 ## Decisiones de diseño
 

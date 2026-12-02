@@ -239,3 +239,12 @@ test("AuthError lleva el status HTTP", () => {
   assert.equal(new AuthError("x", 404).status, 404);
   assert.equal(new AuthError("x").status, 400);
 });
+
+test("Instagram: la conexión (token, app secret) y reconectar son solo de admin; lo demás, operador", () => {
+  assert.equal(requiredPermission("PUT", "/instagram/config", { accessToken: "x" }), "admin");
+  assert.equal(requiredPermission("PUT", "/instagram/config", { appSecret: "x" }), "admin");
+  assert.equal(requiredPermission("POST", "/instagram/reconnect", {}), "admin");
+  assert.equal(requiredPermission("PUT", "/instagram/config", { dryRun: false }), "operate");
+  assert.equal(requiredPermission("POST", "/instagram/unknown/1/accept", {}), "operate");
+  assert.equal(requiredPermission("GET", "/instagram/unknown", undefined), "read");
+});
