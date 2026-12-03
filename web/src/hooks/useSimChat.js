@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api } from '../api'
+import { usePlatform } from '../platform'
 
 // Igual que el bot real: espera un momento por si el contacto manda más mensajes antes de contestar todo junto.
 const DEBOUNCE_MS = 1800
@@ -31,6 +31,7 @@ function toApiMessages(items) {
 // items: { id, from: 'contact' | 'bot' | 'system', text, quote? }
 // `contact`: número cuyo estilo se prueba ('' = estilo general).
 export function useSimChat(contact = '') {
+  const { api } = usePlatform()
   const [items, setItems] = useState([])
   const [loading, setLoading] = useState(false)
   const [pausedBy, setPausedBy] = useState(null)
@@ -90,7 +91,7 @@ export function useSimChat(contact = '') {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [api])
 
   const respond = useCallback(() => {
     const batch = trailing(itemsRef.current, 'contact')

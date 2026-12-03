@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { api } from '../api'
+import { usePlatform } from '../platform'
 
 export default function Training({ s, notify }) {
+  const { api, key: platform } = usePlatform()
   const [text, setText] = useState('')
   const [people, setPeople] = useState([])
   const [me, setMe] = useState('')
@@ -35,10 +36,19 @@ export default function Training({ s, notify }) {
   return (
     <>
       <div className="card">
-        <h2>Importar chat exportado de WhatsApp</h2>
-        <p className="hint">En WhatsApp: abrí un chat → ⋮ → Más → Exportar chat → Sin multimedia, y subí el .txt. Elegí cuál de los participantes sos vos.</p>
+        {platform === 'instagram' ? (
+          <>
+            <h2>Importar chats exportados de Instagram</h2>
+            <p className="hint">En Instagram: Configuración → Centro de cuentas → Tu información y permisos → Descargar tu información → elegí <b>Mensajes</b> en formato <b>JSON</b>. En el .zip, cada chat está en <code>your_instagram_activity/messages/inbox/&lt;chat&gt;/message_1.json</code>: subí ese archivo y elegí cuál de los participantes sos vos. Este estilo es solo para Instagram (no cambia el de WhatsApp).</p>
+          </>
+        ) : (
+          <>
+            <h2>Importar chat exportado de WhatsApp</h2>
+            <p className="hint">En WhatsApp: abrí un chat → ⋮ → Más → Exportar chat → Sin multimedia, y subí el .txt. Elegí cuál de los participantes sos vos.</p>
+          </>
+        )}
         <p className="hint">Podés entrenar un estilo <b>general</b> (para todos) o uno <b>propio para un contacto</b>: subí el chat con esa persona y elegila abajo. Así el bot le habla a cada uno como le hablás vos. Los contactos sin estilo propio usan el general.</p>
-        <input type="file" accept=".txt,text/plain" onChange={onFile} />
+        <input type="file" accept={platform === 'instagram' ? '.json,application/json,.txt' : '.txt,text/plain'} onChange={onFile} />
         {people.length > 0 && (
           <div className="row" style={{ marginTop: 12 }}>
             <label className="f">¿Quién sos vos?
@@ -47,7 +57,7 @@ export default function Training({ s, notify }) {
             <label className="f">Entrenar para
               <select value={contact} onChange={(e) => setContact(e.target.value)}>
                 <option value="">Todos (estilo general)</option>
-                {contacts.map((c) => <option key={c.number} value={c.number}>{c.name || c.number}{s.contactStyles?.[c.number] ? ' (reemplaza su estilo propio)' : ''}</option>)}
+                {contacts.map((c) => <option key={c.number} value={c.number}>{c.name || (c.username ? '@' + c.username : c.number)}{s.contactStyles?.[c.number] ? ' (reemplaza su estilo propio)' : ''}</option>)}
                 {groups.length > 0 && <optgroup label="Grupos">{groups.map((g) => <option key={g.id} value={g.id}>{g.name || g.id}{s.contactStyles?.[g.id] ? ' (reemplaza su estilo propio)' : ''}</option>)}</optgroup>}
               </select>
             </label>

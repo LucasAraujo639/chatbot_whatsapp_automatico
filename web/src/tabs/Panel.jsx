@@ -1,15 +1,22 @@
 import { QRCodeSVG } from 'qrcode.react'
-import { api } from '../api'
+import { usePlatform } from '../platform'
 import AllowWords from '../components/AllowWords'
 
 const KIND = { in: 'recibido', out: 'enviado', dry: 'simulado', alert: 'alerta', info: 'info', error: 'error' }
 
 export default function Panel({ s, save, notify, applyConfig }) {
+  const { api, key: platform } = usePlatform()
   const c = s.config
   const dry = c.dryRun
   return (
     <>
-      {s.connection !== 'open' && (
+      {platform === 'instagram' && s.connection !== 'open' && (
+        <div className="card">
+          <h2>Conectar Instagram</h2>
+          <p className="hint">{s.error ? `No se pudo conectar: ${s.error}. ` : ''}Cargá el token de acceso, el app secret y el verify token en Ajustes → Conexión con Instagram, y suscribí el webhook en tu app de Meta.</p>
+        </div>
+      )}
+      {platform === 'whatsapp' && s.connection !== 'open' && (
         <div className="card">
           <h2>Conectar WhatsApp</h2>
           {s.connection === 'qr' && s.qr ? (

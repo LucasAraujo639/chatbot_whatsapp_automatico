@@ -1,8 +1,12 @@
 import { useState } from 'react'
 import { api } from '../api'
 import GroupSettings from '../components/GroupSettings'
+import InstagramConnection from '../components/InstagramConnection'
+import { usePlatform } from '../platform'
 
-export default function Settings({ s, save, notify }) {
+export default function Settings({ s, save, notify, me }) {
+  const { key: platform } = usePlatform()
+  const isWhatsApp = platform === 'whatsapp'
   const c = s.config
   const [t, setT] = useState({ debounceMinSec: c.debounceMinSec, debounceMaxSec: c.debounceMaxSec, manualPauseMin: c.manualPauseMin, ownerNumber: c.ownerNumber, ownerName: c.ownerName ?? '', timezone: c.timezone })
   const [f, setF] = useState({ ...c.followUp, delaysText: c.followUp.delaysMin.join(', ') })
@@ -29,6 +33,7 @@ export default function Settings({ s, save, notify }) {
 
   return (
     <>
+      {!isWhatsApp && <InstagramConnection s={s} save={save} notify={notify} me={me} />}
       <div className="card">
         <h2>Tiempos</h2>
         <p className="hint">Cuando el contacto manda varios mensajes seguidos, el bot espera un tiempo al azar entre el mínimo y el máximo antes de contestar todo junto.</p>
@@ -39,7 +44,7 @@ export default function Settings({ s, save, notify }) {
         </div>
         <div className="row">
           <label className="f">Tu nombre (el bot habla como esta persona; vacío = el nombre del chat con el que entrenaste)<input value={t.ownerName} placeholder="Ej: Lucas" onChange={(e) => setT({ ...t, ownerName: e.target.value })} /></label>
-          <label className="f">Tu número (para recibir avisos por WhatsApp, opcional)<input value={t.ownerNumber} onChange={(e) => setT({ ...t, ownerNumber: e.target.value.replace(/\D/g, '') })} /></label>
+          {isWhatsApp && <label className="f">Tu número (para recibir avisos por WhatsApp, opcional)<input value={t.ownerNumber} onChange={(e) => setT({ ...t, ownerNumber: e.target.value.replace(/\D/g, '') })} /></label>}
         </div>
         <div className="row">
           <label className="f">Zona horaria (para saludar según la hora, ej: America/Argentina/Buenos_Aires)<input value={t.timezone} onChange={(e) => setT({ ...t, timezone: e.target.value })} /></label>
@@ -66,7 +71,7 @@ export default function Settings({ s, save, notify }) {
           <h2 style={{ margin: 0 }}>Seguimientos</h2>
           <label className="switch" title="Activar seguimientos"><input type="checkbox" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} /><span /></label>
         </div>
-        <p className="hint">Si el contacto deja de contestar después de que el bot le escribió, el bot puede mandar un mensaje por su cuenta. Se cancela apenas el contacto (o vos) escriba. Respeta las pausas y el modo prueba. Los pendientes se pierden si reiniciás el servidor.</p>
+        <p className="hint">Si el contacto deja de contestar después de que el bot le escribió, el bot puede mandar un mensaje por su cuenta. Se cancela apenas el contacto (o vos) escriba. Respeta las pausas y el modo prueba. Los pendientes se pierden si reiniciás el servidor.{!isWhatsApp && <> En Instagram solo se le puede escribir a alguien hasta <b>24 h</b> después de su último mensaje: usá esperas menores a 1440 minutos.</>}</p>
         <div className="row">
           <label className="f">Máximo de mensajes por silencio<input type="number" min="1" max="9" value={f.maxAttempts} onChange={(e) => setF({ ...f, maxAttempts: Number(e.target.value) })} /></label>
           <label className="f">Esperas en minutos (una por intento, separadas por coma)<input value={f.delaysText} onChange={(e) => setF({ ...f, delaysText: e.target.value })} placeholder="20, 120, 360" /></label>
@@ -81,7 +86,7 @@ export default function Settings({ s, save, notify }) {
         <button className="primary" onClick={saveFollowUp}>Guardar seguimientos</button>
       </div>
 
-      <GroupSettings s={s} save={save} notify={notify} />
+      {isWhatsApp && <GroupSettings s={s} save={save} notify={notify} />}
 
       <div className="card">
         <h2>Temas que pausan al bot</h2>
@@ -105,12 +110,12 @@ export default function Settings({ s, save, notify }) {
         </div>
       </div>
 
-      <div className="card">
+      {isWhatsApp && <div className="card">
         <h2>Sesión de WhatsApp</h2>
         <p className="hint">Si se desconectó, probá primero "Reconectar": usa la sesión guardada y no pide QR. Cerrá la sesión solo para vincular otro número.</p>
         <button onClick={() => api('/reconnect', 'POST').then(() => notify('Reconectando…'))}>Reconectar</button>{' '}
         <button className="danger" onClick={() => confirm('¿Cerrar la sesión de WhatsApp?') && api('/logout', 'POST').then(() => notify('Sesión cerrada'))}>Cerrar sesión</button>
-      </div>
+      </div>}
     </>
   )
 }

@@ -18,11 +18,11 @@ export function sanitizeGreeter(raw = {}) {
 }
 
 // Prompt puro (sin I/O) para poder testearlo.
-export function buildGreeterPrompt({ instructions = "", rules = [], name = DEFAULT_OWNER_NAME } = {}) {
+export function buildGreeterPrompt({ instructions = "", rules = [], name = DEFAULT_OWNER_NAME, platform = "WhatsApp" } = {}) {
   const rulesBlock = rules.length
     ? `\nCómo responder según lo que te digan (si el mensaje se parece a uno de estos, respondé con esa idea y ese tono; podés adaptar las palabras):\n${rules.map((r) => `- Si te dicen: "${r.when}"\n  Respondé: "${r.reply}"`).join("\n")}\n`
     : "";
-  return `Sos ${name} respondiendo por WhatsApp a una persona que no tenés agendada y que te escribió por primera vez.
+  return `Sos ${name} respondiendo por ${platform} a una persona que no tenés agendada y que te escribió por primera vez.
 ${instructions ? `\nInstrucciones de ${name}:\n${instructions}\n` : ""}${rulesBlock}
 REGLAS:
 1. Escribí UN solo mensaje corto y natural, en español rioplatense.
@@ -58,7 +58,7 @@ export async function draftGreeting(texts, deps) {
 /** Siempre usa el asistente (lo usa también el botón "Probar"). */
 export async function generateGreeting(texts, deps) {
   const cfg = deps.getConfig();
-  const system = buildGreeterPrompt({ ...deps.load(), name: ownerNameOf(cfg, deps.profile?.()) });
+  const system = buildGreeterPrompt({ ...deps.load(), name: ownerNameOf(cfg, deps.profile?.()), platform: cfg.platformName });
   const provider = { ...cfg.provider, maxTokens: Math.max(cfg.provider.maxTokens ?? 0, GREETER_MIN_TOKENS) };
   const out = await deps.chat(provider, system, [{ role: "user", content: texts.join("\n") }]);
   const text = out.replace(/^["“]|["”]$/g, "").trim();

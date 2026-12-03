@@ -5,7 +5,7 @@ import { formatIncoming, plainText } from "./reply-parser.js";
 import { createFollowUpScheduler } from "./followup.js";
 import { createMessageBuffer } from "./message-buffer.js";
 import { typingDelayMs } from "./pacing.js";
-import { findContact } from "./phone.js";
+import { findContact as findContactByPhone } from "./phone.js";
 import { findSensitiveTopic } from "./topics.js";
 import { CONTEXT_MESSAGES } from "./responder.js";
 
@@ -53,6 +53,7 @@ export function createConversationService({
   onUnknown,         // (IncomingMessage) => void: mensaje (tuyo o de la otra persona) en un chat que no está en Contactos
   onChange = () => {},
   clock = {},        // { now, random, setTimer, clearTimer } para tests
+  findContact = findContactByPhone, // (contacts, ids) => contacto: por teléfono (WhatsApp) o por id de la plataforma
 }) {
   const addresses = new Map(); // number -> última dirección conocida (para escribir por iniciativa propia)
   const reportedUnknown = new Set();

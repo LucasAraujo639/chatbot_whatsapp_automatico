@@ -12,6 +12,10 @@ import { allowlist } from "./allowlist.js";
 import { publicConfig, withoutMaskedKey, resolveProvider } from "./provider-config.js";
 import { can, createUserStore, createSessionStore, createThrottle } from "./auth.js";
 import { createAuth } from "./routes/auth.js";
+import * as ig from "./instagram-bot.js";
+import { createInstagramRouter } from "./routes/instagram.js";
+import { createInstagramWebhookRouter } from "./routes/instagram-webhook.js";
+import { publicInstagramConfig } from "./instagram-config.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -27,6 +31,8 @@ app.use((_, res, next) => {
   });
   next();
 });
+// Webhook de Instagram: público (lo llama Meta) y con el cuerpo crudo para verificar la firma; va antes de express.json.
+app.use("/webhooks/instagram", createInstagramWebhookRouter({ verifyChallenge: ig.verifyChallenge, receiveWebhook: ig.receiveWebhook }));
 app.use(express.json({ limit: "20mb" }));
 
 // Autenticación: todo /api pide sesión salvo /api/auth/login. Los permisos por rol están en src/auth.js.
@@ -53,8 +59,21 @@ const contactStyles = () => {
     return [id, own ? profileSummary(own) : null];
   }));
 };
+// Lo mismo para el mundo Instagram (sus contactos y su estilo propio).
+const instagramSnapshot = () => {
+  const cfg = ig.igConfig();
+  return {
+    connection: ig.state.connection, username: ig.state.username, error: ig.state.error, log: ig.state.log,
+    config: publicInstagramConfig(cfg), allowedWords: ig.allowlist.list(), unknown: ig.unknownInbox.list(),
+    profile: profileSummary(ig.styleFiles.loadProfile()),
+    contactStyles: Object.fromEntries(cfg.contacts.map((c) => {
+      const own = ig.styles.forContact(c.number).loadProfile();
+      return [c.number, own ? profileSummary(own) : null];
+    })),
+  };
+};
 // El QR vincula la cuenta de WhatsApp: solo lo ve un admin.
-const snapshot = (user) => ({ connection: state.connection, qr: can(user?.role, "admin") ? state.qr : null, log: state.log, config: publicCfg(), allowedWords: allowlist.list(), unknown: unknownInbox.list(), profile: profileSummary(styleFiles.loadProfile()), contactStyles: contactStyles() });
+const snapshot = (user) => ({ connection: state.connection, qr: can(user?.role, "admin") ? state.qr : null, log: state.log, config: publicCfg(), allowedWords: allowlist.list(), unknown: unknownInbox.list(), profile: profileSummary(styleFiles.loadProfile()), contactStyles: contactStyles(), instagram: instagramSnapshot() });
 
 app.get("/api/state", (req, res) => res.json(snapshot(req.user)));
 app.get("/api/events", (req, res) => {
@@ -62,12 +81,13 @@ app.get("/api/events", (req, res) => {
   // Si la sesión se cierra o el usuario se borra, el canal en vivo se corta en el próximo envío.
   const send = () => {
     const user = auth.currentUser(req);
-    if (!user) { events.off("update", send); return res.end(); }
+    if (!user) { events.off("update", send); ig.events.off("update", send); return res.end(); }
     res.write(`data: ${JSON.stringify(snapshot(user))}\n\n`);
   };
   send();
   events.on("update", send);
-  req.on("close", () => events.off("update", send));
+  ig.events.on("update", send);
+  req.on("close", () => { events.off("update", send); ig.events.off("update", send); });
 });
 
 app.put("/api/config", (req, res) => {
@@ -118,6 +138,8 @@ app.use("/api/unknown", createUnknownRouter({
   onChange: () => events.emit("update"),
 }));
 
+app.use("/api/instagram", createInstagramRouter({ ig }));
+
 app.use(express.static("web/dist"));
 const PORT = process.env.PORT || 3001;
 // Por defecto solo acepta conexiones de esta máquina. Para publicarlo, ponelo detrás de un proxy con HTTPS
@@ -129,6 +151,7 @@ if (!users.count()) console.warn("⚠️  No hay usuarios del panel. Creá el pr
 app.listen(PORT, HOST, () => {
   console.log(`Panel API en http://${HOST}:${PORT}`);
   startBot().catch((e) => console.error(e));
+  ig.startInstagram().catch((e) => console.error(e));
 }).on("error", (e) => {
   if (e.code !== "EADDRINUSE") throw e;
   console.error(`El puerto ${PORT} ya está en uso: hay otra instancia del bot corriendo. Cerrala (lsof -i :${PORT}) y volvé a arrancar.`);
@@ -137,4 +160,4 @@ app.listen(PORT, HOST, () => {
 
 // Al apagar (Ctrl+C, o `--watch` reiniciando) se cierra el socket sin desvincular: evita que la conexión
 // vieja quede viva y le "robe" la sesión a la nueva (error 440).
-for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, () => { stopBot(); setTimeout(() => process.exit(0), 300); });
+for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, () => { stopBot(); ig.stopInstagram(); setTimeout(() => process.exit(0), 300); });

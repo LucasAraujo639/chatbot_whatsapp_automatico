@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { api } from '../api'
+import { usePlatform } from '../platform'
 
 // Estilo del bot para un contacto: propio (entrenado con su chat) o el general, más notas de cómo le hablás.
 export default function ContactStyle({ number, style, notify }) {
+  const { api } = usePlatform()
   const [open, setOpen] = useState(false)
   const [notes, setNotes] = useState(null) // null = todavía no se cargaron
 
