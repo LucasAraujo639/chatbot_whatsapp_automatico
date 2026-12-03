@@ -38,6 +38,9 @@ export const DEFAULTS = {
     mode: "fixed", // "fixed" | "ai"
     fixedText: "Hola! Ahora no puedo contestar, te escribo apenas pueda.",
   },
+  // Grupos: reglas propias, distintas a las de contactos. El bot habla como máximo una vez cada `intervalMin`
+  // minutos y contesta lo que se dijo mientras tanto. list: { id, name, enabled, paused }
+  groups: { intervalMin: 10, list: [] },
   sensitiveTopics: [
     { id: "bot", label: "Preguntan si soy un bot", enabled: true, keywords: ["bot", "inteligencia artificial", "chatgpt", "robot", "sos una ia", "eres una ia"] },
     { id: "dinero", label: "Dinero", enabled: true, keywords: ["plata", "transferencia", "prestame", "préstamo", "deuda", "pagar", "cbu", "alias"] },
@@ -56,6 +59,7 @@ function merge(base, patch = {}) {
     burst: { ...base.burst, ...(patch.burst || {}) },
     typing: { ...base.typing, ...(patch.typing || {}) },
     unknownInbox: { ...base.unknownInbox, ...(patch.unknownInbox || {}) },
+    groups: { ...base.groups, ...(patch.groups || {}) },
     followUp: { ...base.followUp, ...(patch.followUp || {}), quietHours: { ...base.followUp.quietHours, ...(patch.followUp?.quietHours || {}) } },
   };
 }

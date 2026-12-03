@@ -75,3 +75,6 @@ button:disabled { opacity: .5; cursor: default; }
 .settings-section { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px; }
 .settings-section h3 { font-size: 15px; margin: 0 0 8px; }
 .settings-section h4 { font-size: 14px; margin: 14px 0 6px; }
+.login { max-width: 380px; margin-top: 10vh; }
+.login form { display: flex; flex-direction: column; gap: 12px; }
+.hint.error { color: var(--danger); margin: 0; }

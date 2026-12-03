@@ -76,10 +76,10 @@ export function createStyleFiles({ dir = "data", allowlist = { list: () => [] } 
 export function createStyleRegistry({ dir = "data", allowlist = { list: () => [] } } = {}) {
   const general = createStyleFiles({ dir, allowlist });
   const contactsDir = path.join(dir, "contacts");
-  // Solo dígitos: el número arma una ruta en disco.
+  // El id arma una ruta en disco: solo un número de teléfono o el id de un grupo (ej. 120363…@g.us).
   const safe = (number) => {
     const n = String(number ?? "");
-    if (!/^\d+$/.test(n)) throw new Error("Número de contacto inválido");
+    if (!/^[\w-]+(@[\w.-]+)?$/.test(n)) throw new Error("Número de contacto inválido");
     return n;
   };
   const dirOf = (number) => path.join(contactsDir, safe(number));

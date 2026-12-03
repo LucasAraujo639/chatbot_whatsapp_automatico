@@ -46,6 +46,15 @@ El estilo general vive en `data/style-*.json`. Cada contacto puede tener **su pr
 
 No es fine-tuning: entrenar es procesar el .txt localmente (sin llamadas al modelo) y el prompt tiene el mismo tamaño con estilo propio o general, así que el costo por mensaje no cambia.
 
+## Grupos
+
+Los grupos tienen reglas propias (`src/group-chat.js`) y nunca pasan por el flujo de contactos ni por la bandeja de desconocidos: `bot.js` manda a `groupChat.receive` todo mensaje con `group`. Se configuran en Ajustes → **Configuración de Grupos** (`config.groups`: `intervalMin` y la lista `{ id, name, enabled, paused }`, elegida de los grupos de WhatsApp vía `GET /api/groups`).
+
+- El bot habla como máximo **un mensaje cada `intervalMin` minutos** y contesta todo lo que se dijo mientras tanto (como "Nombre: texto"). Si el grupo estaba callado, espera `GATHER_MS` (20 s) para juntar lo que sigue.
+- Si escribís vos en el grupo, cuenta como el turno: el bot vuelve a esperar el intervalo.
+- Temas sensibles pausan el grupo y te avisan; respeta `dryRun` y la pausa general. No hay seguimientos.
+- El historial va a `data/group-history.json`. Un grupo puede tener estilo propio y notas igual que un contacto (su id es la carpeta en `data/contacts/`).
+
 ## Desconocidos
 
 Quien escribe sin estar en `contacts` ni en la agenda del teléfono cae en la bandeja (`unknown-service.js` + `unknown-inbox.js`, persistida en `data/unknown-inbox.json`, con los últimos 10 mensajes). No se le contesta nada hasta que el dueño decide en la pestaña **Desconocidos**:

@@ -73,6 +73,30 @@ Notas:
 - `.env.example` lista `ANTHROPIC_API_KEY`, `TARGET_NUMBER`, `OWNER_NUMBER`, `MODEL` y `DRY_RUN`, pero el código **no los lee**. La única variable de entorno que usa es `PORT`. La configuración real está en `data/config.json`.
 - La clave del proveedor se guarda en `data/config.json`. Ese archivo, junto con `auth/` y `data/`, está en `.gitignore`. No lo subas al repositorio.
 
+## Usuarios y acceso al panel
+
+El panel pide usuario y contraseña. Creá el primer admin en la terminal del servidor:
+
+```bash
+npm run user -- <usuario> admin
+```
+
+El mismo comando sirve para recuperar el acceso: si el usuario ya existe, le cambia la contraseña y le cierra las sesiones. Los demás usuarios se crean desde la pestaña **Cuenta** del panel.
+
+| Rol | Qué puede hacer |
+|-----|-----------------|
+| `admin` | Todo: además, el modelo y su API key, la sesión de WhatsApp (QR, cerrar sesión, reconectar) y los usuarios. |
+| `operador` | Manejar el bot: contactos, bandeja, entrenamiento, ajustes y pruebas. |
+| `lector` | Solo mirar. |
+
+Los permisos se definen en `src/auth.js`; las rutas de login y de usuarios, en `src/routes/auth.js`. Los usuarios (con la contraseña hasheada con scrypt) se guardan en `data/users.json` y las sesiones en `data/sessions.json`, donde solo queda el hash del token.
+
+### Publicarlo en internet
+
+- El servidor escucha solo en `127.0.0.1`. Poné delante un proxy con HTTPS, como Caddy o nginx, y configurá `TRUST_PROXY=1`. Así la cookie sale con `Secure` y el límite de intentos de login usa la IP real.
+- No expongas el puerto 3001 directamente. Si el proxy está en otra máquina, usá `HOST=0.0.0.0` y limitá el acceso con el firewall.
+- Las sesiones duran 7 días. Después de 5 intentos fallidos desde una IP para un usuario, o de 20 en total desde esa IP, el login se bloquea 15 minutos.
+
 ## Estructura del repositorio
 
 ```

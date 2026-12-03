@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api } from '../api'
+import GroupSettings from '../components/GroupSettings'
 
 export default function Settings({ s, save, notify }) {
   const c = s.config
@@ -79,6 +80,8 @@ export default function Settings({ s, save, notify }) {
         </div>
         <button className="primary" onClick={saveFollowUp}>Guardar seguimientos</button>
       </div>
+
+      <GroupSettings s={s} save={save} notify={notify} />
 
       <div className="card">
         <h2>Temas que pausan al bot</h2>

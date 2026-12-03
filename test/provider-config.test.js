@@ -47,3 +47,16 @@ test("resolveProvider usa la clave nueva si es real y pisa solo lo que viene", (
   const p = resolveProvider(saved, { apiKey: "sk-otra", model: "m9" });
   assert.deepEqual(p, { ...saved, apiKey: "sk-otra", model: "m9" });
 });
+
+test("resolveProvider NO manda la clave guardada a otra URL base (evita robarla con /llm/models)", () => {
+  assert.equal(resolveProvider(saved, { baseUrl: "https://atacante.com/v1", apiKey: "••••1234" }).apiKey, "");
+  assert.equal(resolveProvider(saved, { baseUrl: "https://atacante.com/v1" }).apiKey, "");
+  assert.equal(resolveProvider(saved, { baseUrl: "https://a/v1/", apiKey: "" }).apiKey, "sk-secret-1234"); // misma URL
+  assert.equal(resolveProvider(saved, { baseUrl: "https://otra/v1", apiKey: "sk-otra" }).apiKey, "sk-otra");
+});
+
+test("withoutMaskedKey borra la clave guardada si cambia la URL base sin traer una clave nueva", () => {
+  assert.deepEqual(withoutMaskedKey({ provider: { baseUrl: "https://otra/v1", apiKey: "••••1234" } }, saved), { provider: { baseUrl: "https://otra/v1", apiKey: "" } });
+  assert.deepEqual(withoutMaskedKey({ provider: { baseUrl: "https://a/v1", apiKey: "••••1234" } }, saved), { provider: { baseUrl: "https://a/v1" } });
+  assert.deepEqual(withoutMaskedKey({ provider: { baseUrl: "https://otra/v1", apiKey: "sk-n" } }, saved), { provider: { baseUrl: "https://otra/v1", apiKey: "sk-n" } });
+});

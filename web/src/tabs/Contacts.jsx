@@ -42,7 +42,10 @@ export default function Contacts({ s, save, notify }) {
 
   const connected = s.connection === 'open'
   const typed = cleanNumber(number)
+  const groups = s.config.groups ?? { list: [] }
+  const setGroup = (id, patch) => save({ groups: { ...groups, list: groups.list.map((g) => (g.id === id ? { ...g, ...patch } : g)) } })
   return (
+    <>
     <div className="card">
       <h2>Contactos a los que responde el bot</h2>
       <p className="hint">Solo responde a los que estén activados. Número con código de país, sin + (ej. 5491122334455). Los nuevos arrancan desactivados. Si algo no responde, usá “Verificar” (necesita WhatsApp conectado) y mirá el log de Actividad: ahí aparece el número real de quien te escribe.</p>
@@ -72,5 +75,27 @@ export default function Contacts({ s, save, notify }) {
         </div>
       ))}
     </div>
+
+    <div className="card">
+      <h2>Grupos</h2>
+      <p className="hint">Los grupos que agregaste en Ajustes → Configuración de Grupos. Activalos o desactivalos acá igual que a un contacto; ahí se configura cada cuántos minutos habla el bot y se agregan o quitan grupos.</p>
+      {groups.list.length === 0 && <p className="hint">No agregaste grupos todavía.</p>}
+      {groups.list.map((g) => (
+        <div className="big" key={g.id}>
+          <div>
+            <h2>{g.name || g.id}</h2>
+            <p className="hint" style={{ margin: 0 }}>Grupo{g.paused ? ' · en pausa (tema sensible)' : ''}</p>
+            <ContactStyle number={g.id} style={s.contactStyles?.[g.id]} notify={notify} />
+          </div>
+          <div className="row" style={{ margin: 0 }}>
+            {g.paused && <button onClick={() => setGroup(g.id, { paused: false })}>Reanudar</button>}
+            <label className="switch" title="Activar / desactivar">
+              <input type="checkbox" checked={g.enabled} onChange={(e) => setGroup(g.id, { enabled: e.target.checked })} /><span />
+            </label>
+          </div>
+        </div>
+      ))}
+    </div>
+    </>
   )
 }

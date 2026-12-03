@@ -8,6 +8,7 @@ import { chat } from "./llm.js";
 import { allowlist } from "./allowlist.js";
 import { respond } from "./responder.js";
 import { createConversationService } from "./conversation.js";
+import { createGroupService } from "./group-chat.js";
 import { createJsonHistoryStore } from "./adapters/history-file.js";
 import { createStyleRegistry } from "./adapters/style-files.js";
 import { createGreeterStore } from "./adapters/greeter-file.js";
@@ -18,6 +19,7 @@ import { draftGreeting, generateGreeting } from "./greeter.js";
 
 const HISTORY_FILE = "data/history.json";
 const UNKNOWN_FILE = "data/unknown-inbox.json";
+const GROUP_HISTORY_FILE = "data/group-history.json";
 const LOG_LIMIT = 100; // entradas que se guardan en el log del panel
 
 export const events = new EventEmitter();
@@ -44,7 +46,8 @@ export const greet = (texts) => generateGreeting(texts, greeterDeps);
 const whatsapp = createWhatsAppAdapter({
   log,
   onConnection: (connection, qr) => { state.connection = connection; state.qr = qr; events.emit("update"); },
-  onMessage: (msg) => conversation.receive(msg),
+  // Los grupos tienen sus propias reglas (src/group-chat.js); nunca pasan por contactos ni desconocidos.
+  onMessage: (msg) => (msg.group ? groupChat : conversation).receive(msg),
 });
 
 const unknown = createUnknownService({
@@ -70,7 +73,18 @@ const conversation = createConversationService({
   onChange: () => events.emit("update"),
 });
 
+const groupChat = createGroupService({
+  getConfig,
+  updateConfig,
+  history: createJsonHistoryStore(GROUP_HISTORY_FILE),
+  messenger: whatsapp.messenger,
+  respond: reply,
+  log,
+  onChange: () => events.emit("update"),
+});
+
 export const startBot = () => whatsapp.start();
+export const listGroups = () => whatsapp.listGroups();
 export const logoutBot = () => whatsapp.logout();
 export const reconnectBot = () => whatsapp.reconnect();
 export const stopBot = () => whatsapp.stop();
