@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseText, participants, buildExamples, statsOf, buildCorpus } from "../src/style.js";
+import { parseText, participants, buildExamples, statsOf, buildCorpus, buildProfile } from "../src/style.js";
+import { createStyleFiles, createStyleRegistry } from "../src/adapters/style-files.js";
 
 const msg = (who, text) => ({ who, text });
 
@@ -42,9 +43,9 @@ test("participants cuenta mensajes por persona, de más a menos", () => {
   assert.deepEqual(participants(msgs), [{ name: "Lucas", count: 2 }, { name: "Ana", count: 1 }]);
 });
 
-test("buildExamples arma pares solo cuando Lucas contesta a ella", () => {
+test("buildExamples arma pares solo cuando Lucas contesta al contacto", () => {
   const msgs = [msg("Ana", "hola"), msg("Lucas", "buenas"), msg("Lucas", "qué tal"), msg("Ana", "bien"), msg("Lucas", "genial")];
-  assert.deepEqual(buildExamples(msgs, "Lucas"), [{ her: "hola", me: "buenas" }, { her: "bien", me: "genial" }]);
+  assert.deepEqual(buildExamples(msgs, "Lucas"), [{ them: "hola", me: "buenas" }, { them: "bien", me: "genial" }]);
 });
 
 test("buildExamples limita la cantidad y se queda con los más recientes", () => {
@@ -68,46 +69,73 @@ test("statsOf no falla si la persona no escribió nada", () => {
   assert.deepEqual(statsOf([msg("Ana", "hola")], "Lucas"), { count: 0, avgLen: 0, topEmoji: "", lowercasePct: 0 });
 });
 
-test("buildCorpus agrupa tandas: contexto de ella (últimos N) → tanda de Lucas (hasta M)", () => {
+test("buildCorpus agrupa tandas: contexto del contacto (últimos N) → tanda de Lucas (hasta M)", () => {
   const msgs = [msg("Ana", "1"), msg("Ana", "2"), msg("Ana", "3"), msg("Ana", "4"), msg("Lucas", "a"), msg("Lucas", "b"), msg("Lucas", "c")];
-  assert.deepEqual(buildCorpus(msgs, "Lucas", { herContext: 3, maxMine: 2 }), [{ her: ["2", "3", "4"], me: ["a", "b"] }]);
+  assert.deepEqual(buildCorpus(msgs, "Lucas", { theirContext: 3, maxMine: 2 }), [{ them: ["2", "3", "4"], me: ["a", "b"] }]);
 });
 
 test("buildCorpus ignora tandas de Lucas que no responden a nadie", () => {
   assert.deepEqual(buildCorpus([msg("Lucas", "hola"), msg("Ana", "hey")], "Lucas"), []);
 });
 
-// saveProfile/load* escriben en data/ relativo al cwd: se aíslan en una carpeta temporal.
-test("saveProfile guarda perfil, corpus y léxico, y load* los devuelve", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "style-"));
-  const prev = process.cwd();
-  process.chdir(dir);
-  try {
-    const { saveProfile, loadProfile, loadCorpus, loadLexicon } = await import("../src/style.js?isolated");
-    assert.equal(loadProfile(), null); // sin archivos todavía
-    const msgs = [msg("Ana", "hola"), msg("Lucas", "buenas"), msg("Ana", "todo bien?"), msg("Lucas", "sí, vos?")];
-    const profile = saveProfile(msgs, "Lucas");
-    assert.equal(profile.me, "Lucas");
-    assert.equal(profile.usedMessages, 4);
-    assert.equal(profile.pairs, 2);
-    assert.deepEqual(loadProfile(), profile);
-    assert.equal(loadCorpus().length, 2);
-    assert.ok(loadLexicon());
-  } finally { process.chdir(prev); }
+test("buildProfile + style-files guardan perfil, corpus y léxico, y load* los devuelve", () => {
+  const files = createStyleFiles({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "style-")) });
+  assert.equal(files.loadProfile(), null); // sin archivos todavía
+  const msgs = [msg("Ana", "hola"), msg("Lucas", "buenas"), msg("Ana", "todo bien?"), msg("Lucas", "sí, vos?")];
+  const profile = files.saveProfile(buildProfile(msgs, "Lucas"));
+  assert.equal(profile.me, "Lucas");
+  assert.equal(profile.usedMessages, 4);
+  assert.equal(profile.pairs, 2);
+  assert.deepEqual(files.loadProfile(), profile);
+  assert.equal(files.loadCorpus().length, 2);
+  assert.ok(files.loadLexicon());
 });
 
-test("saveProfile usa solo los últimos N mensajes", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "style-"));
-  const prev = process.cwd();
-  process.chdir(dir);
-  try {
-    const { saveProfile } = await import("../src/style.js?lastn");
-    const msgs = [msg("Ana", "viejo"), msg("Lucas", "viejo"), msg("Ana", "nuevo"), msg("Lucas", "nuevo")];
-    assert.equal(saveProfile(msgs, "Lucas", 2).usedMessages, 2);
-  } finally { process.chdir(prev); }
+test("buildProfile usa solo los últimos N mensajes", () => {
+  const msgs = [msg("Ana", "viejo"), msg("Lucas", "viejo"), msg("Ana", "nuevo"), msg("Lucas", "nuevo")];
+  assert.equal(buildProfile(msgs, "Lucas", 2).profile.usedMessages, 2);
+});
+
+test("style-files guarda y relee Datos sobre vos, y load() junta todo", () => {
+  const files = createStyleFiles({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "style-")), allowlist: { list: () => ["holuu"] } });
+  assert.equal(files.readAbout(), "");
+  files.writeAbout("estudio sistemas");
+  assert.deepEqual(files.load(), { about: "estudio sistemas", profile: null, corpus: null, lexicon: null, allowlist: ["holuu"] });
 });
 
 test("parseText quita la marca de mensaje editado (inglés y español)", () => {
   const raw = "12/05/2024, 10:00 - Yo: Mala <This message was edited>\n12/05/2024, 10:01 - Yo: hola <Se editó este mensaje.>";
   assert.deepEqual(parseText(raw).map((m) => m.text), ["Mala", "hola"]);
+});
+
+test("registro de estilos: sin estilo propio usa el general; con estilo propio, el suyo; borrar vuelve al general", () => {
+  const styles = createStyleRegistry({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "styles-")) });
+  styles.general.saveProfile(buildProfile([msg("Ana", "hola"), msg("Lucas", "buenas")], "Lucas"));
+  styles.general.writeAbout("estudio sistemas");
+  const NUM = "5491100000000";
+
+  let data = styles.load(NUM);
+  assert.equal(data.ownStyle, false);
+  assert.equal(data.corpus[0].me[0], "buenas");
+  assert.equal(data.notes, "");
+
+  styles.forContact(NUM).saveProfile(buildProfile([msg("Jefe", "hola"), msg("Lucas", "buen día, cómo está?")], "Lucas"));
+  styles.writeNotes(NUM, "formal");
+  data = styles.load(NUM);
+  assert.equal(data.ownStyle, true);
+  assert.equal(data.corpus[0].me[0], "buen día, cómo está?");
+  assert.equal(data.about, "estudio sistemas"); // Datos sobre vos es uno solo
+  assert.equal(data.notes, "formal");
+  assert.equal(styles.load("5491199999999").ownStyle, false); // otros contactos no se ven afectados
+  assert.equal(styles.load().ownStyle, false);                 // sin contacto: general
+
+  styles.deleteContactStyle(NUM);
+  assert.equal(styles.load(NUM).ownStyle, false);
+  assert.equal(styles.readNotes(NUM), "formal"); // las notas se conservan
+});
+
+test("registro de estilos: el número solo puede tener dígitos (no arma rutas fuera de data/)", () => {
+  const styles = createStyleRegistry({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "styles-")) });
+  assert.throws(() => styles.writeNotes("../../x", "hola"), /inválido/);
+  assert.throws(() => styles.forContact("../.."), /inválido/);
 });

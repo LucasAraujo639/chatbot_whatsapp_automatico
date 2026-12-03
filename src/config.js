@@ -9,6 +9,7 @@ export const DEFAULTS = {
   debounceMaxSec: 10,
   manualPauseMin: 30,
   ownerNumber: "",
+  ownerName: "", // tu nombre: el bot se presenta y habla como esta persona (vacío = el nombre del chat entrenado)
   timezone: "America/Argentina/Buenos_Aires", // zona horaria IANA para saludar y hablar acorde a la hora
   contacts: [], // { number, name, enabled, paused }
   provider: {
@@ -21,14 +22,21 @@ export const DEFAULTS = {
   // Ritmo de envío: mensajes seguidos por respuesta y segundos "escribiendo…" antes de cada uno (al azar entre min y max).
   burst: { min: 1, max: 3 },
   typing: { minSec: 2, maxSec: 6 },
-  // Control de fidelidad: rechaza respuestas con palabras que Lucas nunca usa y las reintenta.
+  // Control de fidelidad: rechaza respuestas con palabras que el dueño nunca usa y las reintenta.
   guard: { enabled: true, maxRetries: 2 },
-  // Seguimientos: el bot escribe solo si ella deja de contestar. Desactivado por defecto.
+  // Seguimientos: el bot escribe solo si el contacto deja de contestar. Desactivado por defecto.
   followUp: {
     enabled: false,
     maxAttempts: 2,
     delaysMin: [20, 120, 360], // espera antes de cada intento (el último valor se repite)
     quietHours: { enabled: true, from: "00:00", to: "08:00" },
+  },
+  // Desconocidos: quien escribe sin estar en Contactos ni en la agenda cae en una bandeja y vos decidís
+  // si se le manda UNA respuesta predeterminada (fija, o generada por el asistente de bienvenida).
+  unknownInbox: {
+    enabled: true,
+    mode: "fixed", // "fixed" | "ai"
+    fixedText: "Hola! Ahora no puedo contestar, te escribo apenas pueda.",
   },
   sensitiveTopics: [
     { id: "bot", label: "Preguntan si soy un bot", enabled: true, keywords: ["bot", "inteligencia artificial", "chatgpt", "robot", "sos una ia", "eres una ia"] },
@@ -47,9 +55,12 @@ function merge(base, patch = {}) {
     guard: { ...base.guard, ...(patch.guard || {}) },
     burst: { ...base.burst, ...(patch.burst || {}) },
     typing: { ...base.typing, ...(patch.typing || {}) },
+    unknownInbox: { ...base.unknownInbox, ...(patch.unknownInbox || {}) },
     followUp: { ...base.followUp, ...(patch.followUp || {}), quietHours: { ...base.followUp.quietHours, ...(patch.followUp?.quietHours || {}) } },
   };
 }
+
+export { DEFAULT_OWNER_NAME, ownerNameOf } from "./owner.js";
 
 export function loadConfig() {
   let saved = {};

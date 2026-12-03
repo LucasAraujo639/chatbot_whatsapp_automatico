@@ -66,3 +66,41 @@ test("listModels lanza error si la API responde con falla", async () => {
     await assert.rejects(listModels(provider), /^Error: 401: no autorizado/);
   });
 });
+
+test("error de red: explica qué pasó en vez de 'fetch failed'", async () => {
+  const refused = () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }); };
+  await withFetch(refused, async () => {
+    await assert.rejects(listModels({ baseUrl: "http://localhost:11434/v1" }), /No se pudo conectar con http:\/\/localhost:11434\/v1\/models: no hay nada escuchando/);
+  });
+});
+
+test("URL base con espacios se recorta; sin http(s) se rechaza sin llamar", async () => {
+  await withFetch(() => new Response(JSON.stringify({ data: [{ id: "m1" }] })), async (calls) => {
+    assert.deepEqual(await listModels({ baseUrl: "  https://api.example.com/v1/ " }), ["m1"]);
+    assert.equal(calls[0].url, "https://api.example.com/v1/models");
+    await assert.rejects(listModels({ baseUrl: "api.example.com" }), /URL base inválida/);
+    assert.equal(calls.length, 1);
+  });
+});
+
+const replyCut = (content) => new Response(JSON.stringify({ choices: [{ message: { content }, finish_reason: "length" }] }));
+
+test("chat reintenta con más tokens si la respuesta se cortó (modelo que razona)", async () => {
+  let n = 0;
+  await withFetch(() => (n++ === 0 ? replyCut("[") : reply("Una milanesa")), async (calls) => {
+    assert.equal(await chat(provider, "S", []), "Una milanesa");
+    assert.deepEqual(calls.map((c) => JSON.parse(c.opts.body).max_tokens), [50, 1024]);
+  });
+});
+
+test("chat lanza error claro si sigue cortada después del reintento (nunca devuelve medio mensaje)", async () => {
+  await withFetch(() => replyCut(""), async () => {
+    await assert.rejects(chat(provider, "S", []), /se cortó por el límite de tokens/);
+  });
+});
+
+test("chat descarta un <think> sin cerrar", async () => {
+  await withFetch(() => reply("hola <think>pensando sin terminar"), async () => {
+    assert.equal(await chat(provider, "S", []), "hola");
+  });
+});

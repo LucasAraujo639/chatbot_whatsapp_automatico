@@ -5,12 +5,18 @@ Este documento explica cómo funciona el bot por dentro. Para una visión genera
 ## Vista general
 
 ```
-WhatsApp ──► bot.js ──► responder.js ──► llm.js ──► modelo (API OpenAI-compatible)
-   ▲           │              │
-   │           │              └─ style.js, lexicon.js, allowlist.js, topics.js
-   │           ▼
-   └──── sendParts()     followup.js (seguimientos)
-                         pacing.js   (ritmo de envío)
+WhatsApp ◄─► adapters/whatsapp.js ──► conversation.js ──► responder.js ──► (puerto chat) ──► llm.js ──► modelo
+            (adaptador: Messenger)      (núcleo)    │            │
+                                          │         │            ├─ (puerto load) ◄─ adapters/style-files.js ◄─ data/style-*.json, about-me.md
+data/history.json ◄─ adapters/history-file.js       │            └─ style.js, lexicon.js, allowlist.js, topics.js (puros)
+            (adaptador: HistoryStore)               ├─ message-buffer.js (debounce, pausa manual)
+                                                    ├─ followup.js       (seguimientos)
+                                                    └─ pacing.js         (ritmo de envío)
+
+Desconocidos: unknown-service.js ──► unknown-inbox.js (reglas) ◄─ adapters/unknown-inbox-file.js ◄─ data/unknown-inbox.json
+                                └──► greeter.js (prompt)      ◄─ adapters/greeter-file.js       ◄─ data/greeter.json
+
+bot.js = composition root: elige los adaptadores, conecta el núcleo y expone estado/eventos al panel.
 
 Panel web (web/) ──► Express (server.js) ──► config.js / bot.js / routes/
 ```
@@ -23,7 +29,7 @@ Hay dos caras que comparten el mismo proceso Node:
 ## Flujo de un mensaje entrante
 
 1. **Recepción** (`src/bot.js`, evento `messages.upsert`). Solo se procesan mensajes de tipo `notify`. Se descartan grupos, estados y mensajes sin texto.
-2. **Identificación del contacto** (`handle`). Se resuelve el número de teléfono, incluido el caso en que WhatsApp entrega un ID interno (`@lid`). Si el número no está en `contacts`, se registra una vez y se ignora.
+2. **Identificación del contacto** (`handle`). Se resuelve el número de teléfono, incluido el caso en que WhatsApp entrega un ID interno (`@lid`). Si el número no está en `contacts`, el núcleo lo entrega al puerto `onUnknown` (ver [Desconocidos](#desconocidos)).
 3. **Mensajes del dueño**. Si el mensaje lo escribió el dueño a mano (no el bot), se marca una pausa de `manualPauseMin` minutos para ese contacto y se cancelan los seguimientos. Los mensajes viejos reentregados al reconectar se ignoran.
 4. **Debounce**. Los mensajes de la misma persona se acumulan en un buffer. El procesamiento arranca `debounceMinSec`–`debounceMaxSec` segundos después del último mensaje.
 5. **Flush** (`flush`). Se revisan las condiciones: contacto habilitado, bot no pausado, sin pausa manual activa. Si hay una pausa manual, los mensajes se reencolan.
@@ -32,20 +38,51 @@ Hay dos caras que comparten el mismo proceso Node:
 8. **Envío** (`sendParts`). Cada parte se envía con un tiempo de "escribiendo…" aleatorio (`typing`). Si `dryRun` está activo, solo se registra en el log.
 9. **Seguimiento**. Al terminar, `followUps.arm` programa un seguimiento. Si la otra persona no contesta, el scheduler puede escribir de nuevo, hasta `maxAttempts` veces, respetando `quietHours`.
 
+## Estilo por contacto
+
+El estilo general vive en `data/style-*.json`. Cada contacto puede tener **su propio estilo**, entrenado con el chat exportado con esa persona (pestaña Entrenamiento → "Entrenar para"), en `data/contacts/<número>/` con los mismos archivos más `notes.md` ("Cómo le hablo", texto libre que se edita en Contactos).
+
+`createStyleRegistry` (`adapters/style-files.js`) resuelve qué usar: `load(número)` devuelve el estilo del contacto si tiene uno propio y si no el general, siempre con el "Datos sobre vos" general y las notas del contacto. `conversation.js` pasa `{ contact: número }` a `respond`, y el simulador acepta `contact` para probar el estilo de un contacto. "Volver al estilo general" borra los archivos de estilo del contacto y conserva sus notas.
+
+No es fine-tuning: entrenar es procesar el .txt localmente (sin llamadas al modelo) y el prompt tiene el mismo tamaño con estilo propio o general, así que el costo por mensaje no cambia.
+
+## Desconocidos
+
+Quien escribe sin estar en `contacts` ni en la agenda del teléfono cae en la bandeja (`unknown-service.js` + `unknown-inbox.js`, persistida en `data/unknown-inbox.json`, con los últimos 10 mensajes). No se le contesta nada hasta que el dueño decide en la pestaña **Desconocidos**:
+
+- **Aceptar**: se arma un borrador (`greeter.js`) — el texto fijo de `unknownInbox.fixedText` o, con `unknownInbox.mode = "ai"`, uno generado por el asistente de bienvenida — el dueño lo edita y se envía **una sola vez**. Queda `replied`; si la persona vuelve a escribir, contesta el dueño. Respeta `dryRun`.
+- **Rechazar**: no se envía nada.
+- **Listo** (checkbox en un respondido): lo da por terminado y pasa a la pestaña **Listos**, compacto. Si vuelve a escribir el mensaje se guarda pero no pide respuesta, y no se puede quitar de la bandeja hasta desmarcarlo (vuelve a respondido).
+- **Agendar** (desde pendientes, respondidos o rechazados): guarda el número en la agenda del teléfono (`sock.addOrEditContact` de Baileys).
+
+Para reconocer a la persona, cada tarjeta muestra su foto de perfil, la "info" y, si es una cuenta de empresa, los datos del perfil de negocio (`profilePictureUrl`, `fetchStatus`, `getBusinessProfile`). Se piden por `GET /api/unknown/:id/profile` y el servidor los cachea 10 minutos; lo que la persona no comparte por privacidad simplemente no aparece.
+- Si el dueño le escribe a mano a un pendiente, pasa a `replied`.
+
+La agenda se conoce por los eventos `contacts.upsert`/`contacts.update` de Baileys (contactos con `name`) y se guarda en `data/address-book.json`. Si todavía no sincronizó, un agendado puede aparecer como desconocido.
+
+El **asistente de bienvenida** no usa el corpus del chat exportado: su prompt sale de `data/greeter.json` (instrucciones libres + reglas "si te dicen X → respondé Y"), que se edita y prueba desde el panel.
+
 ## Módulos
 
 | Módulo | Responsabilidad |
 |--------|-----------------|
 | `server.js` | API Express, panel estático y arranque del bot. |
-| `bot.js` | Conexión con WhatsApp, buffers de mensajes, envío y reconexión. |
+| `bot.js` | Composition root: arma el núcleo con sus adaptadores y expone estado y eventos al panel. |
+| `conversation.js` | Núcleo independiente de la plataforma: lote de mensajes, temas sensibles, respuesta, envío, seguimientos y pausas. Define los puertos `Messenger` y `HistoryStore`. |
+| `adapters/whatsapp.js` | Adaptador de WhatsApp (Baileys): conexión, reconexión, traducción de mensajes entrantes y envío. |
+| `adapters/history-file.js` | Adaptador de historial en `data/history.json`. |
+| `adapters/style-files.js` | Adaptador del estilo entrenado: perfil, corpus, léxico y "Datos sobre vos" en `data/`, y estilos propios por contacto en `data/contacts/<número>/` (`createStyleRegistry`). Implementa el `load(contact)` del responder. |
+| `adapters/greeter-file.js` | Adaptador de las instrucciones y reglas del asistente de bienvenida (`data/greeter.json`). |
+| `adapters/unknown-inbox-file.js` | Adaptador de la bandeja de desconocidos (`data/unknown-inbox.json`). |
 | `config.js` | Carga, fusión con valores por defecto y guardado de `data/config.json`. |
-| `responder.js` | Armado del prompt, llamada al modelo y control de fidelidad (guard). |
+| `responder.js` | Armado del prompt, llamada al modelo y control de fidelidad (guard). Sin I/O: recibe `ResponderDeps` (`getConfig`, `chat`, `load`, `random`, `now`). |
 | `llm.js` | Cliente HTTP para cualquier API compatible con OpenAI. |
-| `style.js` | Importación de exports de chat, perfil de estilo y ejemplos. |
+| `style.js` | Parseo de exports de chat y cálculo del perfil de estilo (`buildProfile`). Funciones puras. |
+| `owner.js` | Nombre con el que el bot se presenta (`ownerNameOf`). Funciones puras. |
 | `lexicon.js` / `allowlist.js` | Léxico del dueño y palabras extra permitidas por el dueño. |
 | `topics.js` | Detección de temas sensibles por palabras clave. |
 | `intents.js` | Situaciones típicas (saludos, cariño, etc.) con las respuestas reales del dueño como ejemplo para el modelo. |
-| `retrieval.js` | Búsqueda BM25 simplificada en el corpus: devuelve los pares "ella → dueño" más parecidos al mensaje actual. |
+| `retrieval.js` | Búsqueda BM25 simplificada en el corpus: devuelve los pares "contacto → dueño" más parecidos al mensaje actual. |
 | `reply-parser.js` | Formato de los mensajes entrantes y separación de la respuesta del modelo en partes. |
 | `followup.js` | Scheduler de seguimientos, con horario silencioso. Dependencias inyectadas para testear. |
 | `pacing.js` | Cálculo de ráfagas y tiempos de escritura. Funciones puras. |
@@ -53,6 +90,9 @@ Hay dos caras que comparten el mismo proceso Node:
 | `simulator.js` / `routes/simulate.js` | Simula conversaciones y seguimientos sin enviar nada por WhatsApp. |
 | `routes/contacts.js` | Verificación de que un número existe en WhatsApp. |
 | `routes/vocabulary.js` | Alta y baja de palabras permitidas. |
+| `unknown-inbox.js` / `unknown-service.js` | Reglas de la bandeja de desconocidos (sin disco: puerto `InboxStorage`) y decisiones (aceptar, rechazar, agendar). |
+| `greeter.js` | Asistente de bienvenida para desconocidos: prompt propio con instrucciones y reglas. Sin I/O: recibe `GreeterDeps`. |
+| `routes/unknown.js` | API de la bandeja y del asistente de bienvenida. |
 
 ## Decisiones de diseño
 
@@ -62,10 +102,12 @@ Hay dos caras que comparten el mismo proceso Node:
 - **Configuración editable en caliente**. `updateConfig` escribe el JSON y emite un evento para que el panel se actualice.
 - **Respuestas en partes**. El modelo puede devolver varios mensajes. `limitParts` respeta el máximo de `burst` uniendo el excedente en el último, para no perder contenido.
 - **Reconexión**. Si la conexión se cae, el bot reintenta con espera creciente (`scheduleReconnect`).
+- **Puertos y adaptadores**. El núcleo (`conversation.js`) no sabe qué plataforma usa: recibe mensajes neutros (`receive`) y habla hacia afuera por los puertos `Messenger` y `HistoryStore`. Para sumar Telegram, Discord o una API REST se escribe un adaptador nuevo en `src/adapters/` que implemente `Messenger` y llame a `receive`, y se conecta en `bot.js`.
+  El resto del núcleo sigue la misma regla: `responder.js`, `greeter.js`, `unknown-inbox.js`, `style.js` y `simulator.js` no importan `fs`, `config.js` ni `llm.js`. Lo que necesitan de afuera (config, modelo, archivos) llega por parámetros, y **solo `bot.js` decide qué implementación usar** (`reply` y `greet` son `respond` y `generateGreeting` ya conectados; `server.js` los toma de ahí). Para cambiar dónde se guarda algo (otra carpeta, una base de datos) alcanza con un adaptador nuevo en `src/adapters/` y cambiar una línea en `bot.js`.
 
 ## Tests
 
-Hay 10 archivos en `test/` que cubren la lógica pura: léxico, teléfonos, ritmo, seguimientos, respuestas, temas, intenciones y simulador. No hay tests de `bot.js` ni de las rutas HTTP, porque dependen de WhatsApp y de la red.
+Hay 10 archivos en `test/` que cubren la lógica pura: léxico, teléfonos, ritmo, seguimientos, respuestas, temas, intenciones y simulador. `test/conversation.test.js` prueba el flujo completo del núcleo con adaptadores en memoria, y la bandeja de desconocidos también se prueba en memoria. Los adaptadores de archivos se prueban con carpetas temporales (`createStyleFiles({ dir })`, `createUnknownInboxFile(file)`, `createGreeterStore(file)`). No hay tests de `adapters/whatsapp.js`, porque depende de WhatsApp y de la red.
 
 ## Limitaciones conocidas
 

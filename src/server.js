@@ -1,12 +1,11 @@
 import "dotenv/config";
-import fs from "node:fs";
 import express from "express";
 import { getConfig, updateConfig } from "./config.js";
-import { startBot, logoutBot, state, events, setContactPaused } from "./bot.js";
-import { parseText, participants, saveProfile, loadProfile } from "./style.js";
+import { startBot, logoutBot, reconnectBot, stopBot, state, events, setContactPaused, unknownInbox, styleFiles, styles, greeterStore, reply, greet } from "./bot.js";
+import { createUnknownRouter } from "./routes/unknown.js";
+import { parseText, participants, buildProfile } from "./style.js";
 import { chat, listModels } from "./llm.js";
-import { ABOUT_FILE } from "./responder.js";
-import simulateRouter from "./routes/simulate.js";
+import { createSimulateRouter } from "./routes/simulate.js";
 import contactsRouter from "./routes/contacts.js";
 import { createVocabularyRouter } from "./routes/vocabulary.js";
 import { allowlist } from "./allowlist.js";
@@ -16,7 +15,13 @@ const app = express();
 app.use(express.json({ limit: "20mb" }));
 
 const publicCfg = () => publicConfig(getConfig());
-const snapshot = () => ({ connection: state.connection, qr: state.qr, log: state.log, config: publicCfg(), allowedWords: allowlist.list(), profile: (({ me, stats, pairs, vocabulary }) => ({ me, stats, pairs, vocabulary }))(loadProfile() || {}) });
+const profileSummary = (p) => (({ me, stats, pairs, vocabulary }) => ({ me, stats, pairs, vocabulary }))(p || {});
+// Estilo de cada contacto: propio (con su resumen) o null si usa el general.
+const contactStyles = () => Object.fromEntries(getConfig().contacts.map((c) => {
+  const own = styles.forContact(c.number).loadProfile();
+  return [c.number, own ? profileSummary(own) : null];
+}));
+const snapshot = () => ({ connection: state.connection, qr: state.qr, log: state.log, config: publicCfg(), allowedWords: allowlist.list(), unknown: unknownInbox.list(), profile: profileSummary(styleFiles.loadProfile()), contactStyles: contactStyles() });
 
 app.get("/api/state", (_, res) => res.json(snapshot()));
 app.get("/api/events", (req, res) => {
@@ -32,19 +37,25 @@ app.put("/api/config", (req, res) => {
   events.emit("update");
   res.json(publicCfg());
 });
-app.post("/api/contacts/:number/paused", (req, res) => { setContactPaused(req.params.number, !!req.body.paused); res.json({ ok: true }); });
+app.post("/api/contacts/:number/paused", (req, res) => { setContactPaused(req.params.number, !!req.body.paused); res.json(publicCfg()); });
 app.post("/api/logout", async (_, res) => { await logoutBot(); res.json({ ok: true }); });
+app.post("/api/reconnect", async (_, res) => { await reconnectBot(); res.json({ ok: true }); });
 
 app.post("/api/style/participants", (req, res) => res.json(participants(parseText(req.body.text || ""))));
 app.post("/api/style/import", (req, res) => {
   const msgs = parseText(req.body.text || "");
   if (!msgs.some((m) => m.who === req.body.me)) return res.status(400).json({ error: "No encontré mensajes de esa persona" });
-  saveProfile(msgs, req.body.me, req.body.lastN);
+  // Con `contact`, el estilo queda solo para ese contacto; sin él, es el general.
+  const target = req.body.contact ? styles.forContact(req.body.contact) : styleFiles;
+  target.saveProfile(buildProfile(msgs, req.body.me, req.body.lastN));
   events.emit("update");
   res.json({ ok: true });
 });
-app.get("/api/about", (_, res) => res.json({ text: fs.existsSync(ABOUT_FILE) ? fs.readFileSync(ABOUT_FILE, "utf8") : "" }));
-app.put("/api/about", (req, res) => { fs.mkdirSync("data", { recursive: true }); fs.writeFileSync(ABOUT_FILE, req.body.text || ""); res.json({ ok: true }); });
+app.get("/api/about", (_, res) => res.json({ text: styleFiles.readAbout() }));
+app.put("/api/about", (req, res) => { styleFiles.writeAbout(req.body.text); res.json({ ok: true }); });
+app.get("/api/contacts/:number/notes", (req, res) => res.json({ text: styles.readNotes(req.params.number) }));
+app.put("/api/contacts/:number/notes", (req, res) => { styles.writeNotes(req.params.number, req.body.text); res.json({ ok: true }); });
+app.delete("/api/contacts/:number/style", (req, res) => { styles.deleteContactStyle(req.params.number); events.emit("update"); res.json({ ok: true }); });
 
 const realProvider = (override) => resolveProvider(getConfig().provider, override);
 app.post("/api/llm/models", async (req, res) => {
@@ -55,11 +66,29 @@ app.post("/api/llm/test", async (req, res) => {
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-app.use("/api/simulate", simulateRouter);
+app.use("/api/simulate", createSimulateRouter({ getConfig, respond: reply }));
 app.use("/api/contacts", contactsRouter);
 app.use("/api/vocabulary", createVocabularyRouter({ onChange: () => events.emit("update") }));
+app.use("/api/unknown", createUnknownRouter({
+  service: unknownInbox,
+  greeter: greeterStore,
+  test: (text) => greet([text]),
+  onChange: () => events.emit("update"),
+}));
 
 app.use(express.static("web/dist"));
 const PORT = process.env.PORT || 3001;
-app.listen(PORT, () => console.log(`Panel API en http://localhost:${PORT}`));
-startBot().catch((e) => console.error(e));
+// WhatsApp arranca recién cuando el puerto quedó tomado: si ya hay otra instancia corriendo, esta se va
+// sin conectarse (dos instancias con la misma sesión se la pisan entre sí: error 440 y desconexiones).
+app.listen(PORT, () => {
+  console.log(`Panel API en http://localhost:${PORT}`);
+  startBot().catch((e) => console.error(e));
+}).on("error", (e) => {
+  if (e.code !== "EADDRINUSE") throw e;
+  console.error(`El puerto ${PORT} ya está en uso: hay otra instancia del bot corriendo. Cerrala (lsof -i :${PORT}) y volvé a arrancar.`);
+  process.exit(1);
+});
+
+// Al apagar (Ctrl+C, o `--watch` reiniciando) se cierra el socket sin desvincular: evita que la conexión
+// vieja quede viva y le "robe" la sesión a la nueva (error 440).
+for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, () => { stopBot(); setTimeout(() => process.exit(0), 300); });

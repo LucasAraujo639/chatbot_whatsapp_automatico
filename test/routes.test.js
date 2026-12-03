@@ -10,7 +10,10 @@ import express from "express";
 const realFetch = globalThis.fetch; // el cliente de los tests usa el fetch real contra el servidor local
 globalThis.fetch = async (url, opts) => (String(url).startsWith("http://localhost") ? realFetch(url, opts) : Promise.reject(new Error("red bloqueada en tests")));
 process.chdir(fs.mkdtempSync(path.join(os.tmpdir(), "routes-")));
-const { default: simulateRouter } = await import("../src/routes/simulate.js");
+const { createSimulateRouter } = await import("../src/routes/simulate.js");
+const { getConfig } = await import("../src/config.js");
+const { reply } = await import("../src/bot.js");
+const simulateRouter = createSimulateRouter({ getConfig, respond: reply }); // mismo wiring que server.js
 const { default: contactsRouter } = await import("../src/routes/contacts.js");
 
 async function withApp(mount, router, fn) {

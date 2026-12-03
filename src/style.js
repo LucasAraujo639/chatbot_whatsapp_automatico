@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import { buildLexicon } from "./lexicon.js";
 
 const LINE = /^‎?\[?(\d{1,2}[\/.]\d{1,2}[\/.]\d{2,4}),? (\d{1,2}:\d{2})(?::\d{2})?(?:\s?[ap]\.?\s?m\.?)?\]?\s*-?\s*([^:]+?): (.*)$/i;
@@ -25,7 +24,7 @@ export function participants(msgs) {
 export function buildExamples(msgs, me, max = 40) {
   const pairs = [];
   for (let i = 1; i < msgs.length; i++) {
-    if (msgs[i].who === me && msgs[i - 1].who !== me) pairs.push({ her: msgs[i - 1].text, me: msgs[i].text });
+    if (msgs[i].who === me && msgs[i - 1].who !== me) pairs.push({ them: msgs[i - 1].text, me: msgs[i].text });
   }
   const step = Math.max(1, Math.floor(pairs.length / max));
   return pairs.filter((_, i) => i % step === 0).slice(-max);
@@ -41,8 +40,8 @@ export function statsOf(msgs, me) {
   return { count: mine.length, avgLen, topEmoji, lowercasePct };
 }
 
-// Agrupa mensajes seguidos del mismo autor en "tandas" y arma pares (últimos mensajes de ella → toda tu tanda).
-export function buildCorpus(msgs, me, { herContext = 3, maxMine = 5 } = {}) {
+// Agrupa mensajes seguidos del mismo autor en "tandas" y arma pares (últimos mensajes del contacto → toda tu tanda).
+export function buildCorpus(msgs, me, { theirContext = 3, maxMine = 5 } = {}) {
   const turns = [];
   for (const m of msgs) {
     const last = turns.at(-1);
@@ -51,37 +50,17 @@ export function buildCorpus(msgs, me, { herContext = 3, maxMine = 5 } = {}) {
   }
   const pairs = [];
   for (let i = 1; i < turns.length; i++) {
-    if (turns[i].mine && !turns[i - 1].mine) pairs.push({ her: turns[i - 1].texts.slice(-herContext), me: turns[i].texts.slice(0, maxMine) });
+    if (turns[i].mine && !turns[i - 1].mine) pairs.push({ them: turns[i - 1].texts.slice(-theirContext), me: turns[i].texts.slice(0, maxMine) });
   }
   return pairs;
 }
 
-const PROFILE = "data/style-profile.json";
-const CORPUS = "data/style-corpus.json";
-const LEXICON = "data/style-lexicon.json";
-
-// Lee un JSON y lo cachea hasta que cambie el archivo (se consulta en cada respuesta).
-const cache = new Map();
-function readJson(file) {
-  try {
-    const mtime = fs.statSync(file).mtimeMs;
-    if (cache.get(file)?.mtime !== mtime) cache.set(file, { mtime, data: JSON.parse(fs.readFileSync(file, "utf8")) });
-    return cache.get(file).data;
-  } catch { return null; }
-}
-const writeJson = (file, data, indent) => { fs.mkdirSync("data", { recursive: true }); fs.writeFileSync(file, JSON.stringify(data, null, indent)); };
-
-export function saveProfile(msgs, me, lastN = 10000) {
+// Arma el perfil de estilo a partir de un chat exportado. Solo cálculo: lo guarda src/adapters/style-files.js.
+export function buildProfile(msgs, me, lastN = 10000) {
   // Solo los mensajes más recientes: el estilo viejo ya no es cómo habla hoy
   const recent = msgs.slice(-Math.max(1, Number(lastN) || 10000));
   const corpus = buildCorpus(recent, me);
   const lexicon = buildLexicon(recent.filter((m) => m.who === me).map((m) => m.text));
   const profile = { me, usedMessages: recent.length, stats: statsOf(recent, me), examples: buildExamples(recent, me), pairs: corpus.length, vocabulary: lexicon.size };
-  writeJson(CORPUS, corpus);
-  writeJson(LEXICON, lexicon);
-  writeJson(PROFILE, profile, 2);
-  return profile;
+  return { profile, corpus, lexicon };
 }
-export const loadProfile = () => readJson(PROFILE);
-export const loadCorpus = () => readJson(CORPUS);
-export const loadLexicon = () => readJson(LEXICON);
