@@ -1,6 +1,8 @@
-import fs from "node:fs";
+// Config de un usuario: valores por defecto + lo que guardó, en el documento `config/main` del store.
+import { createCipher, mapSecrets } from "./secrets.js";
 
-const FILE = "data/config.json";
+export const CONFIG_NS = "config";
+const CONFIG_KEY = "main";
 
 export const DEFAULTS = {
   dryRun: true,
@@ -56,6 +58,13 @@ export const DEFAULTS = {
     contacts: [],        // { id (IGSID), username, name, enabled, paused }
     unknownInbox: { enabled: true, mode: "fixed", fixedText: "Hola! Ahora no puedo contestar, te escribo apenas pueda." },
     followUp: { enabled: false, maxAttempts: 2, delaysMin: [20, 120, 360], quietHours: { enabled: true, from: "00:00", to: "08:00" } },
+    sales: {
+      enabled: true,
+      mercadopago: "",
+      receiptReply: "Recibido! Ya lo reviso y enseguida te paso el link.",
+      deliveryTemplate: "Listo! Acá tenés tu {pack}: {url}",
+      packs: [], // { id, name, price, url }
+    },
   },
   sensitiveTopics: [
     { id: "bot", label: "Preguntan si soy un bot", enabled: true, keywords: ["bot", "inteligencia artificial", "chatgpt", "robot", "sos una ia", "eres una ia"] },
@@ -91,17 +100,25 @@ function merge(base, patch = {}) {
 
 export { DEFAULT_OWNER_NAME, ownerNameOf } from "./owner.js";
 
-export function loadConfig() {
-  let saved = {};
-  try { saved = JSON.parse(fs.readFileSync(FILE, "utf8")); } catch {}
-  return merge(DEFAULTS, saved);
+/** Config guardada (con los secretos descifrados) mezclada con los valores por defecto. */
+export function loadConfig(docs, cipher = createCipher(null)) {
+  const saved = docs.read(CONFIG_NS, CONFIG_KEY, {});
+  return merge(DEFAULTS, mapSecrets(saved && typeof saved === "object" ? saved : {}, cipher.decrypt));
 }
 
-let current = loadConfig();
-export const getConfig = () => current;
-export function updateConfig(patch) {
-  current = merge(current, patch);
-  fs.mkdirSync("data", { recursive: true });
-  fs.writeFileSync(FILE, JSON.stringify(current, null, 2));
-  return current;
+/**
+ * Config editable en caliente de un usuario. Las lecturas son síncronas (el doc-store es una caché) y cada
+ * cambio se guarda en el store con los secretos cifrados.
+ * @param {{ docs: import("./adapters/doc-store.js").DocStore, cipher?: ReturnType<typeof createCipher> }} opts
+ */
+export function createConfig({ docs, cipher = createCipher(null) }) {
+  let current = loadConfig(docs, cipher);
+  return {
+    getConfig: () => current,
+    updateConfig(patch) {
+      current = merge(current, patch);
+      docs.write(CONFIG_NS, CONFIG_KEY, mapSecrets(current, cipher.encrypt));
+      return current;
+    },
+  };
 }

@@ -85,7 +85,7 @@ export function buildCorpus(msgs, me, { theirContext = 3, maxMine = 5 } = {}) {
   return pairs;
 }
 
-// Arma el perfil de estilo a partir de un chat exportado. Solo cálculo: lo guarda src/adapters/style-files.js.
+// Arma el perfil de estilo a partir de un chat exportado. Solo cálculo: lo guarda src/adapters/style-docs.js.
 export function buildProfile(msgs, me, lastN = 10000) {
   // Solo los mensajes más recientes: el estilo viejo ya no es cómo habla hoy
   const recent = msgs.slice(-Math.max(1, Number(lastN) || 10000));

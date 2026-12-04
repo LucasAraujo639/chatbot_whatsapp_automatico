@@ -1,17 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import express from "express";
-import {
-  hashPassword, verifyPassword, can, requiredPermission,
-  createUserStore, createSessionStore, createThrottle, AuthError,
-} from "../src/auth.js";
-import { createAuth, CSRF_HEADER, CSRF_VALUE } from "../src/routes/auth.js";
+import { hashPassword, verifyPassword, createAccounts, createTokens, createThrottle, AuthError, tokenHash } from "../src/auth.js";
+import { signJwt, verifyJwt } from "../src/jwt.js";
+import { CSRF_HEADER, CSRF_VALUE } from "../src/routes/auth.js";
+import { createApp } from "../src/app.js";
+import { createTenantManager } from "../src/tenants.js";
+// El repo en memoria del servicio de persistencia tiene la misma interfaz que el cliente HTTP (store-client.js).
+import { createMemoryRepo } from "../services/store/src/repo-memory.js";
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "auth-"));
 const PW = "una-clave-larga";
+const SECRET = "s".repeat(40);
 
 test("hashPassword/verifyPassword: acepta la correcta y rechaza otras o hashes rotos", async () => {
   const h = await hashPassword(PW);
@@ -23,78 +21,82 @@ test("hashPassword/verifyPassword: acepta la correcta y rechaza otras o hashes r
   assert.equal(await verifyPassword(PW, undefined), false);
 });
 
-test("permisos: lector solo lee, operador opera, solo admin toca modelo, usuarios y sesión de WhatsApp", () => {
-  assert.equal(requiredPermission("GET", "/state"), "read");
-  assert.equal(requiredPermission("PUT", "/config", { dryRun: false }), "operate");
-  assert.equal(requiredPermission("PUT", "/config", { provider: { baseUrl: "x" } }), "admin");
-  for (const p of ["/users", "/users/ana", "/llm/models", "/logout", "/reconnect"]) assert.equal(requiredPermission("POST", p), "admin");
-  assert.equal(requiredPermission("GET", "/users"), "admin");
-  assert.equal(requiredPermission("POST", "/llmx"), "operate"); // prefijo exacto, no por coincidencia parcial
-  assert.ok(can("lector", "read") && !can("lector", "operate"));
-  assert.ok(can("operador", "operate") && !can("operador", "admin"));
-  assert.ok(can("admin", "admin"));
-  assert.equal(can(undefined, "read"), false);
-  assert.equal(can("hacker", "read"), false);
+test("JWT: firma, vence y rechaza manipulaciones, otra clave y alg none", () => {
+  let t = 1_000_000;
+  const now = () => t;
+  const tok = signJwt({ sub: "u1", role: "user" }, SECRET, { ttlSec: 60, now });
+  assert.equal(verifyJwt(tok, SECRET, { now }).sub, "u1");
+  assert.equal(verifyJwt(tok, "otra".repeat(10), { now }), null);
+
+  const [h, body, sig] = tok.split(".");
+  const forged = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(body, "base64url")), role: "admin" })).toString("base64url");
+  assert.equal(verifyJwt(`${h}.${forged}.${sig}`, SECRET, { now }), null);
+  const none = Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url");
+  assert.equal(verifyJwt(`${none}.${body}.`, SECRET, { now }), null);
+  assert.equal(verifyJwt("basura", SECRET, { now }), null);
+
+  t += 60_000;
+  assert.equal(verifyJwt(tok, SECRET, { now }), null); // vencido
 });
 
-test("users: crea, valida, no guarda la contraseña en claro y protege al último admin", async () => {
-  const file = path.join(tmp(), "users.json");
-  const users = createUserStore(file);
-  await users.create({ username: "Ana", password: PW, role: "admin" });
-  assert.deepEqual(users.get("ana").role, "admin");
-  assert.ok(!fs.readFileSync(file, "utf8").includes(PW));
-  assert.equal(fs.statSync(file).mode & 0o077, 0); // solo el dueño puede leerlo
+test("cuentas: registro con validaciones, la primera es admin, login por usuario o email", async () => {
+  const repo = createMemoryRepo();
+  const accounts = createAccounts(repo);
+  const ana = await accounts.register({ username: "Ana", email: "Ana@Mail.com", password: PW });
+  assert.deepEqual([ana.username, ana.email, ana.role], ["ana", "ana@mail.com", "admin"]);
+  assert.equal(ana.passwordHash, undefined);
+  assert.ok(!(await repo.getUser(ana.id)).passwordHash.includes(PW));
+  assert.equal((await accounts.register({ username: "beto", email: "beto@mail.com", password: PW })).role, "user");
 
-  await assert.rejects(users.create({ username: "ana", password: PW }), /Ya existe/);
-  await assert.rejects(users.create({ username: "../x", password: PW }), /Usuario inválido/);
-  await assert.rejects(users.create({ username: "beto", password: "corta" }), /al menos/);
-  await assert.rejects(users.create({ username: "beto", password: PW, role: "root" }), /Rol inválido/);
+  await assert.rejects(accounts.register({ username: "ana", email: "x@mail.com", password: PW }), (e) => e instanceof AuthError && e.status === 409);
+  await assert.rejects(accounts.register({ username: "otra", email: "ana@mail.com", password: PW }), /email/);
+  await assert.rejects(accounts.register({ username: "../x", email: "x@mail.com", password: PW }), /Usuario inválido/);
+  await assert.rejects(accounts.register({ username: "carla", email: "no-es-mail", password: PW }), /Email inválido/);
+  await assert.rejects(accounts.register({ username: "carla", email: "c@mail.com", password: "corta" }), /al menos/);
 
-  await assert.rejects(users.update("ana", { role: "lector" }), /al menos un admin/);
-  assert.throws(() => users.remove("ana"), /al menos un admin/);
-
-  await users.create({ username: "beto", password: PW, role: "admin" });
-  await users.update("ana", { role: "lector" });
-  assert.equal(users.get("ana").role, "lector");
-  assert.equal((await users.authenticate("ana", PW)).username, "ana");
-  assert.equal(await users.authenticate("ana", "incorrecta-123"), null);
-  assert.equal(await users.authenticate("nadie", PW), null);
-  assert.ok(users.list().every((u) => !("passwordHash" in u)));
+  assert.equal((await accounts.authenticate("ana", PW)).id, ana.id);
+  assert.equal((await accounts.authenticate("ANA@mail.com", PW)).id, ana.id);
+  assert.equal(await accounts.authenticate("ana", "incorrecta-123"), null);
+  assert.equal(await accounts.authenticate("nadie", PW), null);
+  assert.ok((await accounts.list()).every((u) => !("passwordHash" in u)));
 });
 
-test("users: relee el archivo si lo cambió otro proceso (script npm run user)", async () => {
-  const file = path.join(tmp(), "users.json");
-  const server = createUserStore(file);
-  assert.equal(server.count(), 0);
-  await createUserStore(file).create({ username: "ana", password: PW, role: "admin" });
-  assert.equal(server.count(), 1);
+test("cuentas: siempre queda al menos un admin", async () => {
+  const accounts = createAccounts(createMemoryRepo());
+  const ana = await accounts.register({ username: "ana", email: "ana@mail.com", password: PW });
+  const beto = await accounts.register({ username: "beto", email: "beto@mail.com", password: PW });
+  await assert.rejects(accounts.setRole(ana.id, "user"), /al menos un admin/);
+  await assert.rejects(accounts.remove(ana.id), /al menos un admin/);
+  await accounts.setRole(beto.id, "admin");
+  await accounts.setRole(ana.id, "user");
+  assert.equal((await accounts.get(ana.id)).role, "user");
+  await assert.rejects(accounts.setRole(beto.id, "root"), /Rol inválido/);
 });
 
-test("sesiones: tokens opacos, vencen, se revocan y en disco solo queda el hash", () => {
-  let t = 1000;
-  const file = path.join(tmp(), "sessions.json");
-  const s = createSessionStore(file, { now: () => t, ttlMs: 100 });
-  const a = s.create("ana"), b = s.create("ana"), c = s.create("beto");
-  assert.equal(s.get(a).username, "ana");
-  assert.equal(s.get("inventado"), null);
-  assert.ok(!fs.readFileSync(file, "utf8").includes(a));
+test("tokens: el refresh rota, uno ya rotado cierra todas las sesiones, y revokeUser corta los access tokens", async () => {
+  const repo = createMemoryRepo();
+  const tokens = createTokens({ client: repo, secret: SECRET });
+  const user = await repo.createUser({ username: "ana", email: "ana@mail.com", passwordHash: "x" });
+  const s1 = await tokens.issue(user);
+  assert.equal(tokens.verifyAccess(s1.accessToken).sub, user.id);
 
-  s.revokeUser("ana", b);
-  assert.equal(s.get(a), null);
-  assert.ok(s.get(b));
-  s.revoke(b);
-  assert.equal(s.get(b), null);
+  const s2 = await tokens.refresh(s1.refreshToken);
+  assert.ok(s2 && s2.refreshToken !== s1.refreshToken);
+  const other = await tokens.issue(user); // otra sesión (otro navegador)
 
-  t += 100;
-  assert.equal(s.get(c), null); // vencida
-});
+  assert.equal(await tokens.refresh(s1.refreshToken), null); // reuso: alguien lo robó
+  assert.equal(await tokens.refresh(s2.refreshToken), null); // se cerraron todas
+  assert.equal(await tokens.refresh(other.refreshToken), null);
+  assert.equal(tokens.verifyAccess(s2.accessToken), null);
 
-test("sesiones: un cierre hecho por otro proceso se ve en el servidor", () => {
-  const file = path.join(tmp(), "sessions.json");
-  const server = createSessionStore(file);
-  const token = server.create("ana");
-  createSessionStore(file).revokeUser("ana");
-  assert.equal(server.get(token), null);
+  const s3 = await tokens.issue(user); // emitido después: vale
+  assert.ok(tokens.verifyAccess(s3.accessToken));
+  tokens.revokeAccess(s3.accessToken);
+  assert.equal(tokens.verifyAccess(s3.accessToken), null);
+  assert.equal(await tokens.refresh("inventado"), null);
+  assert.equal(await tokens.refresh(undefined), null);
+  assert.match(tokenHash("x"), /^[0-9a-f]{64}$/);
+  assert.throws(() => createTokens({ client: repo, secret: "corto" }), /JWT_SECRET/);
 });
 
 test("throttle: bloquea tras N fallos y se libera al pasar la ventana", () => {
@@ -106,145 +108,203 @@ test("throttle: bloquea tras N fallos y se libera al pasar la ventana", () => {
   th.fail("k"); th.reset("k"); assert.equal(th.retryAfter("k"), 0);
 });
 
-// ── Flujo HTTP completo, con el mismo wiring que server.js ───────────────────────────────────────────
-async function withServer(fn) {
-  const dir = tmp();
-  const users = createUserStore(path.join(dir, "users.json"));
-  await users.create({ username: "admin", password: PW, role: "admin" });
-  await users.create({ username: "lector", password: PW, role: "lector" });
-  const auth = createAuth({ users, sessions: createSessionStore(path.join(dir, "sessions.json")), ipThrottle: createThrottle({ max: 10 }), userThrottle: createThrottle({ max: 3 }) });
-  const app = express();
-  app.use(express.json());
-  app.use("/api", auth.csrf);
-  app.use("/api/auth", auth.authRouter);
-  app.use("/api", auth.authenticate, auth.authorize);
-  app.use("/api/users", auth.usersRouter);
-  app.get("/api/state", (req, res) => res.json({ user: req.user.username }));
-  app.put("/api/config", (req, res) => res.json({ ok: true }));
-  app.post("/api/logout", (req, res) => res.json({ ok: true }));
-  const srv = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
-  const base = `http://127.0.0.1:${srv.address().port}/api`;
-  const call = async (method, p, { body, cookie, csrf = true } = {}) => {
-    const headers = { ...(body && { "Content-Type": "application/json" }), ...(csrf && { [CSRF_HEADER]: CSRF_VALUE }), ...(cookie && { Cookie: cookie }) };
-    const r = await fetch(base + p, { method, headers, body: body && JSON.stringify(body) });
-    return { status: r.status, body: await r.json().catch(() => null), cookie: r.headers.get("set-cookie")?.split(";")[0] };
-  };
-  const login = async (username) => (await call("POST", "/auth/login", { body: { username, password: PW } })).cookie;
-  try { await fn({ call, login, users }); } finally { await new Promise((r) => srv.close(r)); }
-}
-
-test("HTTP: sin sesión todo /api devuelve 401, con sesión funciona", async () => {
-  await withServer(async ({ call, login }) => {
-    assert.equal((await call("GET", "/state")).status, 401);
-    assert.equal((await call("GET", "/auth/me")).status, 401);
-    assert.equal((await call("GET", "/state", { cookie: "sid=inventado" })).status, 401);
-    const cookie = await login("admin");
-    assert.match(cookie, /^sid=/);
-    assert.deepEqual((await call("GET", "/state", { cookie })).body, { user: "admin" });
-    assert.equal((await call("GET", "/auth/me", { cookie })).body.role, "admin");
-  });
-});
-
-test("HTTP: la cookie es HttpOnly y SameSite=Strict", async () => {
-  const dir = tmp();
-  const users = createUserStore(path.join(dir, "u.json"));
-  await users.create({ username: "ana", password: PW, role: "admin" });
-  const { authRouter } = createAuth({ users, sessions: createSessionStore(path.join(dir, "s.json")), ipThrottle: createThrottle(), userThrottle: createThrottle() });
-  const app = express(); app.use(express.json()); app.use("/auth", authRouter);
-  const srv = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
-  try {
-    const r = await fetch(`http://127.0.0.1:${srv.address().port}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "ana", password: PW }) });
-    const c = r.headers.get("set-cookie");
-    assert.match(c, /HttpOnly/);
-    assert.match(c, /SameSite=Strict/);
-  } finally { await new Promise((r) => srv.close(r)); }
-});
-
-test("HTTP: login incorrecto da 401 y después de varios intentos 429", async () => {
-  await withServer(async ({ call }) => {
-    const bad = () => call("POST", "/auth/login", { body: { username: "admin", password: "incorrecta-123" } });
-    assert.equal((await bad()).status, 401);
-    assert.equal((await call("POST", "/auth/login", { body: { username: "nadie", password: PW } })).status, 401);
-    await bad(); await bad();
-    const r = await call("POST", "/auth/login", { body: { username: "admin", password: PW } });
-    assert.equal(r.status, 429); // bloqueado aunque ahora la clave sea correcta
-  });
-});
-
-test("HTTP: sin el header del panel, los pedidos que modifican se rechazan (CSRF)", async () => {
-  await withServer(async ({ call, login }) => {
-    const cookie = await login("admin");
-    assert.equal((await call("POST", "/logout", { cookie, csrf: false })).status, 403);
-    assert.equal((await call("POST", "/auth/login", { body: { username: "admin", password: PW }, csrf: false })).status, 403);
-    assert.equal((await call("POST", "/logout", { cookie })).status, 200);
-  });
-});
-
-test("HTTP: el lector no puede modificar ni administrar; el admin sí", async () => {
-  await withServer(async ({ call, login }) => {
-    const lector = await login("lector");
-    assert.equal((await call("GET", "/state", { cookie: lector })).status, 200);
-    assert.equal((await call("PUT", "/config", { cookie: lector, body: { dryRun: false } })).status, 403);
-    assert.equal((await call("GET", "/users", { cookie: lector })).status, 403);
-    assert.equal((await call("POST", "/logout", { cookie: lector })).status, 403);
-
-    const admin = await login("admin");
-    assert.equal((await call("PUT", "/config", { cookie: admin, body: { provider: { model: "x" } } })).status, 200);
-    assert.equal((await call("GET", "/users", { cookie: admin })).body.users.length, 2);
-  });
-});
-
-test("HTTP: administrar usuarios; borrar o cambiar la clave cierra sus sesiones; un cambio de rol aplica ya", async () => {
-  await withServer(async ({ call, login }) => {
-    const admin = await login("admin");
-    const created = await call("POST", "/users", { cookie: admin, body: { username: "oper", password: PW, role: "operador" } });
-    assert.equal(created.status, 200);
-    assert.equal(created.body.passwordHash, undefined);
-
-    const oper = await login("oper");
-    assert.equal((await call("PUT", "/config", { cookie: oper, body: { dryRun: false } })).status, 200);
-    await call("PATCH", "/users/oper", { cookie: admin, body: { role: "lector" } });
-    assert.equal((await call("PUT", "/config", { cookie: oper, body: { dryRun: false } })).status, 403);
-
-    await call("PATCH", "/users/oper", { cookie: admin, body: { password: "otra-clave-larga" } });
-    assert.equal((await call("GET", "/state", { cookie: oper })).status, 401);
-
-    const lector = await login("lector");
-    assert.equal((await call("DELETE", "/users/lector", { cookie: admin })).status, 200);
-    assert.equal((await call("GET", "/state", { cookie: lector })).status, 401);
-
-    assert.equal((await call("DELETE", "/users/admin", { cookie: admin })).status, 400); // no a sí mismo
-  });
-});
-
-test("HTTP: cambiar la propia contraseña pide la actual y cierra las otras sesiones", async () => {
-  await withServer(async ({ call, login }) => {
-    const a1 = await login("admin"), a2 = await login("admin");
-    assert.equal((await call("PUT", "/auth/password", { cookie: a1, body: { current: "mal-mal-mal", next: "nueva-clave-larga" } })).status, 400);
-    assert.equal((await call("PUT", "/auth/password", { cookie: a1, body: { current: PW, next: "nueva-clave-larga" } })).status, 200);
-    assert.equal((await call("GET", "/state", { cookie: a1 })).status, 200);
-    assert.equal((await call("GET", "/state", { cookie: a2 })).status, 401);
-  });
-});
-
-test("HTTP: cerrar sesión invalida la cookie", async () => {
-  await withServer(async ({ call, login }) => {
-    const cookie = await login("admin");
-    await call("POST", "/auth/logout", { cookie });
-    assert.equal((await call("GET", "/state", { cookie })).status, 401);
-  });
-});
-
 test("AuthError lleva el status HTTP", () => {
   assert.equal(new AuthError("x", 404).status, 404);
   assert.equal(new AuthError("x").status, 400);
 });
 
-test("Instagram: la conexión (token, app secret) y reconectar son solo de admin; lo demás, operador", () => {
-  assert.equal(requiredPermission("PUT", "/instagram/config", { accessToken: "x" }), "admin");
-  assert.equal(requiredPermission("PUT", "/instagram/config", { appSecret: "x" }), "admin");
-  assert.equal(requiredPermission("POST", "/instagram/reconnect", {}), "admin");
-  assert.equal(requiredPermission("PUT", "/instagram/config", { dryRun: false }), "operate");
-  assert.equal(requiredPermission("POST", "/instagram/unknown/1/accept", {}), "operate");
-  assert.equal(requiredPermission("GET", "/instagram/unknown", undefined), "read");
+// ── Flujo HTTP completo, con el mismo cableado que server.js (src/app.js) ────────────────────────────
+async function withServer(fn) {
+  const repo = createMemoryRepo();
+  const tokens = createTokens({ client: repo, secret: SECRET });
+  const tenants = createTenantManager({ client: repo, tenantOptions: { connect: false } });
+  const { app } = createApp({ client: repo, tokens, tenants });
+  const srv = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
+  const base = `http://127.0.0.1:${srv.address().port}`;
+
+  // Un "navegador": guarda las cookies como lo haría uno de verdad (por nombre; Max-Age=0 la borra).
+  const browser = () => {
+    const jar = new Map();
+    const call = async (method, p, { body, csrf = true } = {}) => {
+      const cookie = [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+      const headers = { ...(body && { "Content-Type": "application/json" }), ...(csrf && { [CSRF_HEADER]: CSRF_VALUE }), ...(cookie && { Cookie: cookie }) };
+      const r = await fetch(base + p, { method, headers, body: body && JSON.stringify(body) });
+      const setCookies = r.headers.getSetCookie();
+      for (const c of setCookies) {
+        const [pair] = c.split(";");
+        const [k, v] = pair.split("=");
+        if (/Max-Age=0/.test(c)) jar.delete(k); else jar.set(k, v);
+      }
+      return { status: r.status, body: await r.json().catch(() => null), setCookies };
+    };
+    return { call, jar };
+  };
+  const register = async (username, extra = {}) => {
+    const b = browser();
+    const r = await b.call("POST", "/api/auth/register", { body: { username, email: `${username}@mail.com`, password: PW, ...extra } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    return Object.assign(b, { user: r.body });
+  };
+  const login = async (username, password = PW) => {
+    const b = browser();
+    const r = await b.call("POST", "/api/auth/login", { body: { username, password } });
+    return Object.assign(b, { status: r.status, user: r.body });
+  };
+  try { await fn({ browser, register, login, repo, tokens, tenants, base }); }
+  finally { await tenants.stopAll(); await new Promise((r) => srv.close(r)); }
+}
+
+test("HTTP: registro abierto deja la sesión iniciada; sin sesión todo /api devuelve 401", async () => {
+  await withServer(async ({ browser, register }) => {
+    const anon = browser();
+    assert.equal((await anon.call("GET", "/api/state")).status, 401);
+    assert.equal((await anon.call("GET", "/api/auth/me")).status, 401);
+
+    const ana = await register("ana");
+    assert.equal(ana.user.role, "admin");
+    assert.equal((await ana.call("GET", "/api/auth/me")).body.email, "ana@mail.com");
+    const state = await ana.call("GET", "/api/state");
+    assert.equal(state.status, 200);
+    assert.equal(state.body.config.dryRun, true); // cuenta nueva: config por defecto
+    assert.equal(state.body.instagram.webhookPath, `/webhooks/instagram/${ana.user.id}`);
+
+    const dup = await anon.call("POST", "/api/auth/register", { body: { username: "ana", email: "otra@mail.com", password: PW } });
+    assert.equal(dup.status, 409);
+  });
+});
+
+test("HTTP: cookies HttpOnly + SameSite=Strict; el refresh solo viaja a /api/auth", async () => {
+  await withServer(async ({ browser }) => {
+    const r = await browser().call("POST", "/api/auth/register", { body: { username: "ana", email: "ana@mail.com", password: PW } });
+    const [at, rt] = ["at=", "rt="].map((p) => r.setCookies.find((c) => c.startsWith(p)));
+    for (const c of [at, rt]) { assert.match(c, /HttpOnly/); assert.match(c, /SameSite=Strict/); }
+    assert.match(at, /Path=\//);
+    assert.match(rt, /Path=\/api\/auth/);
+    assert.match(at, /Max-Age=900/);
+  });
+});
+
+test("HTTP: login por usuario o email; incorrecto da 401 y después de varios intentos 429", async () => {
+  await withServer(async ({ register, login }) => {
+    await register("ana");
+    assert.equal((await login("ana@mail.com")).status, 200);
+    assert.equal((await login("nadie")).status, 401);
+    for (let i = 0; i < 5; i++) assert.equal((await login("ana", "incorrecta-123")).status, 401);
+    assert.equal((await login("ana")).status, 429); // bloqueado aunque ahora la clave sea correcta
+  });
+});
+
+test("HTTP: el registro se limita por IP", async () => {
+  await withServer(async ({ browser }) => {
+    const b = browser();
+    for (let i = 0; i < 5; i++) assert.equal((await b.call("POST", "/api/auth/register", { body: { username: `u${i}xx`, email: `u${i}@mail.com`, password: PW } })).status, 200);
+    assert.equal((await b.call("POST", "/api/auth/register", { body: { username: "u9xx", email: "u9@mail.com", password: PW } })).status, 429);
+  });
+});
+
+test("HTTP: sin el header del panel, los pedidos que modifican se rechazan (CSRF)", async () => {
+  await withServer(async ({ register, browser }) => {
+    const ana = await register("ana");
+    assert.equal((await ana.call("PUT", "/api/config", { body: { dryRun: false }, csrf: false })).status, 403);
+    assert.equal((await browser().call("POST", "/api/auth/login", { body: { username: "ana", password: PW }, csrf: false })).status, 403);
+    assert.equal((await ana.call("PUT", "/api/config", { body: { dryRun: false } })).status, 200);
+  });
+});
+
+test("HTTP: refresh renueva la sesión sin access token; cerrar sesión la invalida", async () => {
+  await withServer(async ({ register }) => {
+    const ana = await register("ana");
+    const oldAccess = ana.jar.get("at");
+    ana.jar.delete("at"); // venció el access token
+    assert.equal((await ana.call("GET", "/api/state")).status, 401);
+    assert.equal((await ana.call("POST", "/api/auth/refresh")).status, 200);
+    assert.notEqual(ana.jar.get("at"), oldAccess);
+    assert.equal((await ana.call("GET", "/api/state")).status, 200);
+
+    const stolen = ana.jar.get("at");
+    assert.equal((await ana.call("POST", "/api/auth/logout")).status, 200);
+    assert.equal(ana.jar.size, 0);
+    assert.equal((await ana.call("POST", "/api/auth/refresh")).status, 401);
+    ana.jar.set("at", stolen); // la cookie copiada antes de cerrar sesión ya no sirve
+    assert.equal((await ana.call("GET", "/api/state")).status, 401);
+  });
+});
+
+test("HTTP: cada cuenta ve y cambia solo lo suyo (modelo, config, estilo)", async () => {
+  await withServer(async ({ register }) => {
+    const ana = await register("ana"), beto = await register("beto");
+    await ana.call("PUT", "/api/config", { body: { provider: { model: "modelo-de-ana", apiKey: "sk-ana-1234" }, ownerName: "Ana" } });
+    await ana.call("PUT", "/api/about", { body: { text: "soy ana" } });
+    await beto.call("PUT", "/api/config", { body: { provider: { model: "modelo-de-beto" } } });
+
+    const a = (await ana.call("GET", "/api/state")).body, b = (await beto.call("GET", "/api/state")).body;
+    assert.equal(a.config.provider.model, "modelo-de-ana");
+    assert.equal(a.config.provider.apiKey, "••••1234"); // la clave nunca sale entera
+    assert.equal(b.config.provider.model, "modelo-de-beto");
+    assert.equal(b.config.provider.apiKey, "");
+    assert.equal(b.config.ownerName, "");
+    assert.equal((await beto.call("GET", "/api/about")).body.text, "");
+    assert.equal((await ana.call("GET", "/api/about")).body.text, "soy ana");
+  });
+});
+
+test("HTTP: los datos de la cuenta quedan en el store y sobreviven a un reinicio del bot", async () => {
+  await withServer(async ({ register, repo, tenants }) => {
+    const ana = await register("ana");
+    await ana.call("PUT", "/api/config", { body: { provider: { model: "persistente" } } });
+    await tenants.stop(ana.user.id); // como reiniciar el proceso: se guarda lo pendiente y se olvida la caché
+    const saved = await repo.listDocuments(ana.user.id, "config");
+    assert.equal(saved[0].value.provider.model, "persistente");
+    assert.equal((await ana.call("GET", "/api/state")).body.config.provider.model, "persistente");
+  });
+});
+
+test("HTTP: solo el admin administra cuentas; borrar una cierra sus sesiones y borra sus datos", async () => {
+  await withServer(async ({ register, repo, login }) => {
+    const admin = await register("ana"), beto = await register("beto");
+    assert.equal((await beto.call("GET", "/api/users")).status, 403);
+    const list = await admin.call("GET", "/api/users");
+    assert.equal(list.body.users.length, 2);
+    assert.ok(list.body.users.every((u) => !("passwordHash" in u)));
+
+    await beto.call("PUT", "/api/config", { body: { ownerName: "Beto" } });
+    assert.equal((await admin.call("DELETE", `/api/users/${admin.user.id}`)).status, 400); // no a sí mismo
+    assert.equal((await admin.call("PATCH", `/api/users/${admin.user.id}`, { body: { role: "user" } })).status, 400);
+
+    assert.equal((await admin.call("PATCH", `/api/users/${beto.user.id}`, { body: { password: "otra-clave-larga" } })).status, 200);
+    assert.equal((await beto.call("GET", "/api/state")).status, 401); // cambiarle la clave cierra sus sesiones
+    assert.equal((await beto.call("POST", "/api/auth/refresh")).status, 401);
+    const beto2 = await login("beto", "otra-clave-larga");
+    assert.equal(beto2.status, 200);
+
+    assert.equal((await admin.call("DELETE", `/api/users/${beto.user.id}`)).status, 200);
+    assert.equal((await beto2.call("GET", "/api/state")).status, 401);
+    assert.equal((await repo.listDocuments(beto.user.id)).length, 0);
+    assert.equal((await login("beto", "otra-clave-larga")).status, 401);
+  });
+});
+
+test("HTTP: cambiar la propia contraseña pide la actual y cierra las otras sesiones", async () => {
+  await withServer(async ({ register, login }) => {
+    const a1 = await register("ana"), a2 = await login("ana");
+    assert.equal((await a1.call("PUT", "/api/auth/password", { body: { current: "mal-mal-mal", next: "nueva-clave-larga" } })).status, 400);
+    assert.equal((await a1.call("PUT", "/api/auth/password", { body: { current: PW, next: "nueva-clave-larga" } })).status, 200);
+    assert.equal((await a1.call("GET", "/api/state")).status, 200);
+    assert.equal((await a2.call("GET", "/api/state")).status, 401);
+    assert.equal((await a2.call("POST", "/api/auth/refresh")).status, 401);
+  });
+});
+
+test("HTTP: el webhook de Instagram es por cuenta y usa su verify token", async () => {
+  await withServer(async ({ register, base }) => {
+    const ana = await register("ana");
+    await ana.call("PUT", "/api/instagram/config", { body: { verifyToken: "token-de-ana" } });
+    const url = (id, token) => `${base}/webhooks/instagram/${id}?hub.mode=subscribe&hub.verify_token=${token}&hub.challenge=123`;
+    const ok = await fetch(url(ana.user.id, "token-de-ana"));
+    assert.equal(ok.status, 200);
+    assert.equal(await ok.text(), "123");
+    assert.equal((await fetch(url(ana.user.id, "otro"))).status, 403);
+    assert.equal((await fetch(url("00000000-0000-4000-8000-000000000000", "token-de-ana"))).status, 404);
+    assert.equal((await fetch(url("no-es-uuid", "x"))).status, 404);
+  });
 });

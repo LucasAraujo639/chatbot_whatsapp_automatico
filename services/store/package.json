@@ -1,0 +1,16 @@
+{
+  "name": "contestador-store",
+  "version": "1.0.0",
+  "description": "Servicio de persistencia stateless del contestador: usuarios, refresh tokens y documentos por usuario en PostgreSQL.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch-path=src src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "pg": "^8.16.0"
+  }
+}

@@ -1,5 +1,5 @@
 // Config del mundo Instagram, vista desde el núcleo. Funciones puras (sin disco): las conecta src/instagram-bot.js.
-// En data/config.json vive bajo la clave `instagram`; lo que no define se hereda del resto de la config
+// En la config de la cuenta vive bajo la clave `instagram`; lo que no define se hereda del resto de la config
 // (modelo, tu nombre, zona horaria, ritmo, temas sensibles…). Así Instagram nunca pisa la config de WhatsApp.
 import { mergeDeep } from "./config.js";
 import { maskApiKey } from "./provider-config.js";

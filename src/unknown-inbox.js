@@ -1,5 +1,5 @@
 // Bandeja de desconocidos: quién te escribió sin estar en Contactos, sus últimos mensajes y qué decidiste.
-// Solo las reglas: dónde se guarda lo decide el adaptador (src/adapters/unknown-inbox-file.js).
+// Solo las reglas: dónde se guarda lo decide el adaptador (src/adapters/unknown-inbox-docs.js).
 
 export const EXTRA_MESSAGES = 5;  // después del primero, cuántos mensajes más se le guardan a cada desconocido
 export const KEPT_MESSAGES = 30;  // tope de seguridad de la charla guardada (mensajes de él + tuyos)

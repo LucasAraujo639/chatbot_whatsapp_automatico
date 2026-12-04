@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { parseText, participants, buildExamples, statsOf, buildCorpus, buildProfile } from "../src/style.js";
-import { createStyleFiles, createStyleRegistry } from "../src/adapters/style-files.js";
+import { createStyleDocs, createStyleRegistry } from "../src/adapters/style-docs.js";
+import { createMemoryDocStore } from "../src/adapters/doc-store.js";
+
+const newRegistry = () => createStyleRegistry({ docs: createMemoryDocStore(), ns: "wa:style" });
 
 const msg = (who, text) => ({ who, text });
 
@@ -78,9 +78,10 @@ test("buildCorpus ignora tandas de Lucas que no responden a nadie", () => {
   assert.deepEqual(buildCorpus([msg("Lucas", "hola"), msg("Ana", "hey")], "Lucas"), []);
 });
 
-test("buildProfile + style-files guardan perfil, corpus y léxico, y load* los devuelve", () => {
-  const files = createStyleFiles({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "style-")) });
-  assert.equal(files.loadProfile(), null); // sin archivos todavía
+test("buildProfile + style-docs guardan perfil, corpus y léxico, y load* los devuelve", () => {
+  const docs = createMemoryDocStore();
+  const files = createStyleDocs({ docs, ns: "wa:style" });
+  assert.equal(files.loadProfile(), null); // sin documentos todavía
   const msgs = [msg("Ana", "hola"), msg("Lucas", "buenas"), msg("Ana", "todo bien?"), msg("Lucas", "sí, vos?")];
   const profile = files.saveProfile(buildProfile(msgs, "Lucas"));
   assert.equal(profile.me, "Lucas");
@@ -89,6 +90,7 @@ test("buildProfile + style-files guardan perfil, corpus y léxico, y load* los d
   assert.deepEqual(files.loadProfile(), profile);
   assert.equal(files.loadCorpus().length, 2);
   assert.ok(files.loadLexicon());
+  assert.deepEqual(Object.keys(docs.dump()["wa:style"]).sort(), ["corpus", "lexicon", "profile"]);
 });
 
 test("buildProfile usa solo los últimos N mensajes", () => {
@@ -96,8 +98,8 @@ test("buildProfile usa solo los últimos N mensajes", () => {
   assert.equal(buildProfile(msgs, "Lucas", 2).profile.usedMessages, 2);
 });
 
-test("style-files guarda y relee Datos sobre vos, y load() junta todo", () => {
-  const files = createStyleFiles({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "style-")), allowlist: { list: () => ["holuu"] } });
+test("style-docs guarda y relee Datos sobre vos, y load() junta todo", () => {
+  const files = createStyleDocs({ docs: createMemoryDocStore(), ns: "wa:style", allowlist: { list: () => ["holuu"] } });
   assert.equal(files.readAbout(), "");
   files.writeAbout("estudio sistemas");
   assert.deepEqual(files.load(), { about: "estudio sistemas", profile: null, corpus: null, lexicon: null, allowlist: ["holuu"] });
@@ -109,7 +111,7 @@ test("parseText quita la marca de mensaje editado (inglés y español)", () => {
 });
 
 test("registro de estilos: sin estilo propio usa el general; con estilo propio, el suyo; borrar vuelve al general", () => {
-  const styles = createStyleRegistry({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "styles-")) });
+  const styles = newRegistry();
   styles.general.saveProfile(buildProfile([msg("Ana", "hola"), msg("Lucas", "buenas")], "Lucas"));
   styles.general.writeAbout("estudio sistemas");
   const NUM = "5491100000000";
@@ -134,14 +136,14 @@ test("registro de estilos: sin estilo propio usa el general; con estilo propio, 
   assert.equal(styles.readNotes(NUM), "formal"); // las notas se conservan
 });
 
-test("registro de estilos: el número solo puede tener dígitos (no arma rutas fuera de data/)", () => {
-  const styles = createStyleRegistry({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "styles-")) });
+test("registro de estilos: el id del contacto se valida (no arma claves arbitrarias)", () => {
+  const styles = newRegistry();
   assert.throws(() => styles.writeNotes("../../x", "hola"), /inválido/);
   assert.throws(() => styles.forContact("../.."), /inválido/);
 });
 
 test("registro de estilos: acepta el id de un grupo", () => {
-  const styles = createStyleRegistry({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "styles-")) });
+  const styles = newRegistry();
   styles.writeNotes("120363000000000001@g.us", "grupo de amigos, de joda");
   assert.equal(styles.load("120363000000000001@g.us").notes, "grupo de amigos, de joda");
 });

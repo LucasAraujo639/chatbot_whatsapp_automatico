@@ -1,13 +1,17 @@
 import { Router } from "express";
-import { AuthError, can, requiredPermission, isSafeMethod } from "../auth.js";
+import { AuthError, isAdmin } from "../auth.js";
 
-export const SESSION_COOKIE = "sid";
+// Cookies: `at` = access token JWT (todo el sitio), `rt` = refresh token (solo lo ven las rutas de /api/auth).
+export const ACCESS_COOKIE = "at";
+export const REFRESH_COOKIE = "rt";
+const REFRESH_PATH = "/api/auth";
 // Header que manda siempre el panel (web/src/api.js). Un sitio ajeno no puede agregarlo sin un preflight CORS,
 // que este servidor no autoriza: así se bloquea el CSRF aunque el navegador mande la cookie.
 export const CSRF_HEADER = "x-requested-with";
 export const CSRF_VALUE = "contestador";
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-function readCookie(req, name) {
+export function readCookie(req, name) {
   for (const part of (req.headers.cookie ?? "").split(";")) {
     const i = part.indexOf("=");
     if (i > 0 && part.slice(0, i).trim() === name) {
@@ -17,39 +21,50 @@ function readCookie(req, name) {
   return null;
 }
 
-function setSessionCookie(req, res, token, maxAgeMs) {
-  const attrs = [`${SESSION_COOKIE}=${token}`, "Path=/", "HttpOnly", "SameSite=Strict", `Max-Age=${Math.floor(maxAgeMs / 1000)}`];
+function setCookie(req, res, name, value, { path = "/", maxAgeMs }) {
+  const attrs = [`${name}=${value}`, `Path=${path}`, "HttpOnly", "SameSite=Strict", `Max-Age=${Math.floor(maxAgeMs / 1000)}`];
   if (req.secure) attrs.push("Secure"); // detrás de HTTPS (con TRUST_PROXY si hay proxy delante)
   res.append("Set-Cookie", attrs.join("; "));
 }
-const clearSessionCookie = (req, res) => setSessionCookie(req, res, "", 0);
 
 /**
- * @param {{ users: ReturnType<import("../auth.js").createUserStore>,
- *           sessions: ReturnType<import("../auth.js").createSessionStore>,
+ * @param {{ accounts: ReturnType<import("../auth.js").createAccounts>,
+ *           tokens: ReturnType<import("../auth.js").createTokens>,
  *           ipThrottle: ReturnType<import("../auth.js").createThrottle>,
- *           userThrottle: ReturnType<import("../auth.js").createThrottle> }} deps
- * ipThrottle cuenta los fallos de una IP con cualquier usuario; userThrottle, los de una IP con un usuario.
+ *           userThrottle: ReturnType<import("../auth.js").createThrottle>,
+ *           registerThrottle: ReturnType<import("../auth.js").createThrottle>,
+ *           onDeleteUser?: (userId: string) => Promise<void> | void }} deps
+ * ipThrottle cuenta los logins fallidos de una IP con cualquier usuario; userThrottle, los de una IP con un usuario;
+ * registerThrottle, las cuentas creadas desde una IP.
  */
-export function createAuth({ users, sessions, ipThrottle, userThrottle }) {
+export function createAuth({ accounts, tokens, ipThrottle, userThrottle, registerThrottle, onDeleteUser = () => {} }) {
   const handle = (fn) => async (req, res) => {
     try { res.json(await fn(req, res)); } catch (e) {
       if (!(e instanceof AuthError)) console.error(e);
-      res.status(e instanceof AuthError ? e.status : 500).json({ error: e instanceof AuthError ? e.message : "Error interno" });
+      res.status(e instanceof AuthError ? e.status : e.status === 503 ? 503 : 500)
+        .json({ error: e instanceof AuthError ? e.message : e.status === 503 ? "El servicio de datos no responde" : "Error interno" });
     }
   };
 
-  /** Usuario de la sesión del pedido (o null). Se lee siempre del store: un cambio de rol o un borrado aplica ya. */
+  const setSession = (req, res, { accessToken, refreshToken }) => {
+    setCookie(req, res, ACCESS_COOKIE, accessToken, { maxAgeMs: tokens.accessTtlSec * 1000 });
+    setCookie(req, res, REFRESH_COOKIE, refreshToken, { path: REFRESH_PATH, maxAgeMs: tokens.refreshTtlMs });
+  };
+  const clearSession = (req, res) => {
+    setCookie(req, res, ACCESS_COOKIE, "", { maxAgeMs: 0 });
+    setCookie(req, res, REFRESH_COOKIE, "", { path: REFRESH_PATH, maxAgeMs: 0 });
+  };
+  const userAgent = (req) => String(req.get("user-agent") ?? "").slice(0, 300);
+
+  /** Usuario del access token (o null). Solo verifica la firma: no consulta al store. */
   function currentUser(req) {
-    const token = readCookie(req, SESSION_COOKIE);
-    const session = sessions.get(token);
-    const user = session && users.get(session.username);
-    return user ? { ...user, token } : null;
+    const claims = tokens.verifyAccess(readCookie(req, ACCESS_COOKIE));
+    return claims && { id: claims.sub, username: claims.username, role: claims.role, exp: claims.exp };
   }
 
   // Pedidos que modifican algo tienen que venir del panel (ver CSRF_HEADER).
   function csrf(req, res, next) {
-    if (isSafeMethod(req.method) || req.get(CSRF_HEADER) === CSRF_VALUE) return next();
+    if (SAFE_METHODS.has(req.method) || req.get(CSRF_HEADER) === CSRF_VALUE) return next();
     res.status(403).json({ error: "Pedido rechazado (falta el header del panel)" });
   }
 
@@ -60,66 +75,91 @@ export function createAuth({ users, sessions, ipThrottle, userThrottle }) {
     next();
   }
 
-  // Se monta en /api: req.path es relativo a /api.
-  function authorize(req, res, next) {
-    const permission = requiredPermission(req.method, req.path, req.body);
-    if (can(req.user?.role, permission)) return next();
+  function requireAdmin(req, res, next) {
+    if (isAdmin(req.user)) return next();
     res.status(403).json({ error: "Tu usuario no tiene permiso para esto" });
   }
 
   const authRouter = Router();
+  authRouter.post("/register", handle(async (req, res) => {
+    const wait = registerThrottle.retryAfter(req.ip);
+    if (wait > 0) {
+      res.set("Retry-After", String(wait));
+      throw new AuthError(`Demasiadas cuentas creadas desde esta conexión. Probá de nuevo en ${Math.ceil(wait / 60)} minutos`, 429);
+    }
+    const { username, email, password } = req.body ?? {};
+    const user = await accounts.register({ username, email, password });
+    registerThrottle.fail(req.ip); // cuenta cada alta, no solo los errores
+    setSession(req, res, await tokens.issue(user, userAgent(req)));
+    return user;
+  }));
   authRouter.post("/login", handle(async (req, res) => {
-    const username = String(req.body?.username ?? "").trim().toLowerCase();
+    const login = String(req.body?.username ?? req.body?.login ?? "").trim().toLowerCase();
     const password = String(req.body?.password ?? "");
-    const ipKey = req.ip, userKey = `${req.ip}|${username}`;
+    const ipKey = req.ip, userKey = `${req.ip}|${login}`;
     const wait = Math.max(ipThrottle.retryAfter(ipKey), userThrottle.retryAfter(userKey));
     if (wait > 0) {
       res.set("Retry-After", String(wait));
       throw new AuthError(`Demasiados intentos. Probá de nuevo en ${Math.ceil(wait / 60)} minutos`, 429);
     }
-    const user = username && password ? await users.authenticate(username, password) : null;
+    const user = login && password ? await accounts.authenticate(login, password) : null;
     if (!user) {
       ipThrottle.fail(ipKey);
       userThrottle.fail(userKey);
       throw new AuthError("Usuario o contraseña incorrectos", 401);
     }
     userThrottle.reset(userKey);
-    sessions.revoke(readCookie(req, SESSION_COOKIE)); // no reutilizar una sesión previa (fijación de sesión)
-    setSessionCookie(req, res, sessions.create(user.username), sessions.ttlMs);
+    await tokens.revoke(readCookie(req, REFRESH_COOKIE)); // no reutilizar una sesión previa (fijación de sesión)
+    setSession(req, res, await tokens.issue(user, userAgent(req)));
     return user;
   }));
-  authRouter.post("/logout", handle((req, res) => {
-    sessions.revoke(readCookie(req, SESSION_COOKIE));
-    clearSessionCookie(req, res);
+  authRouter.post("/refresh", handle(async (req, res) => {
+    const out = await tokens.refresh(readCookie(req, REFRESH_COOKIE), userAgent(req));
+    if (!out) { clearSession(req, res); throw new AuthError("Tenés que iniciar sesión", 401); }
+    setSession(req, res, out);
+    return out.user;
+  }));
+  authRouter.post("/logout", handle(async (req, res) => {
+    await tokens.revoke(readCookie(req, REFRESH_COOKIE));
+    tokens.revokeAccess(readCookie(req, ACCESS_COOKIE));
+    clearSession(req, res);
     return { ok: true };
   }));
-  authRouter.get("/me", authenticate, handle((req) => users.get(req.user.username)));
-  // Cambiar la propia contraseña: pide la actual y cierra las demás sesiones.
-  authRouter.put("/password", authenticate, handle(async (req) => {
+  authRouter.get("/me", authenticate, handle(async (req) => {
+    const user = await accounts.get(req.user.id);
+    if (!user) throw new AuthError("Tenés que iniciar sesión", 401);
+    return user;
+  }));
+  // Cambiar la propia contraseña: pide la actual, cierra todas las sesiones y abre una nueva en este navegador.
+  authRouter.put("/password", authenticate, handle(async (req, res) => {
     const { current, next } = req.body ?? {};
-    if (!(await users.authenticate(req.user.username, String(current ?? "")))) throw new AuthError("La contraseña actual no es correcta", 400);
-    await users.update(req.user.username, { password: next });
-    sessions.revokeUser(req.user.username, req.user.token);
+    if (!(await accounts.authenticate(req.user.username, String(current ?? "")))) throw new AuthError("La contraseña actual no es correcta", 400);
+    const user = await accounts.setPassword(req.user.id, next);
+    await tokens.revokeUser(user.id);
+    setSession(req, res, await tokens.issue(user, userAgent(req)));
     return { ok: true };
   }));
 
-  // Administración de usuarios (solo admin: lo exige `authorize` por estar bajo /api/users).
+  // Administración de cuentas de la plataforma (solo admin).
   const usersRouter = Router();
-  usersRouter.get("/", handle(() => ({ users: users.list() })));
-  usersRouter.post("/", handle((req) => users.create(req.body ?? {})));
-  usersRouter.patch("/:username", handle(async (req) => {
+  usersRouter.use(requireAdmin);
+  usersRouter.get("/", handle(async () => ({ users: await accounts.list() })));
+  usersRouter.patch("/:id", handle(async (req) => {
     const { role, password } = req.body ?? {};
-    const user = await users.update(req.params.username, { role, password });
-    if (password !== undefined) sessions.revokeUser(user.username, user.username === req.user.username ? req.user.token : undefined);
+    if (req.params.id === req.user.id && role !== undefined && role !== req.user.role) throw new AuthError("No podés cambiar tu propio rol");
+    let user = await accounts.get(req.params.id);
+    if (!user) throw new AuthError("No existe ese usuario", 404);
+    if (role !== undefined) user = await accounts.setRole(user.id, role);
+    if (password !== undefined) { user = await accounts.setPassword(user.id, password); await tokens.revokeUser(user.id); }
     return user;
   }));
-  usersRouter.delete("/:username", handle((req) => {
-    const name = String(req.params.username).toLowerCase();
-    if (name === req.user.username) throw new AuthError("No podés borrar tu propio usuario");
-    users.remove(name);
-    sessions.revokeUser(name);
+  usersRouter.delete("/:id", handle(async (req) => {
+    if (req.params.id === req.user.id) throw new AuthError("No podés borrar tu propio usuario");
+    await onDeleteUser(req.params.id); // primero se detiene su bot (y se guarda lo pendiente)
+    const user = await accounts.remove(req.params.id);
+    await tokens.revokeUser(user.id).catch(() => {});
     return { ok: true };
   }));
 
-  return { csrf, authenticate, authorize, currentUser, authRouter, usersRouter };
+  return { csrf, authenticate, requireAdmin, currentUser, authRouter, usersRouter };
 }

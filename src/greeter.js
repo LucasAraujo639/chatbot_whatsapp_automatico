@@ -1,5 +1,5 @@
 // Asistente de bienvenida para desconocidos. No usa el estilo entrenado con chats exportados:
-// se "entrena" con instrucciones propias y reglas "si te dicen X → respondé Y" (las guarda src/adapters/greeter-file.js).
+// se "entrena" con instrucciones propias y reglas "si te dicen X → respondé Y" (las guarda src/adapters/greeter-docs.js).
 // Sin disco ni red: todo llega por `deps` (ver GreeterDeps).
 import { ownerNameOf, DEFAULT_OWNER_NAME } from "./owner.js";
 
