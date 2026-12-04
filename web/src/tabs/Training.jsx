@@ -1,16 +1,44 @@
 import { useEffect, useState } from 'react'
 import { usePlatform } from '../platform'
 
+const PERSONA_INPUTS = [
+  ['location', 'Ciudad / barrio', 'Ej. Buenos Aires, Palermo'],
+  ['age', 'Edad', 'Ej. 24 años'],
+  ['occupation', 'Ocupación / estudio', 'Ej. Trabajo remoto / estudio diseño'],
+  ['likes', 'Gustos y hobbies', 'Ej. Fútbol, hincha de Boca, mate, series'],
+  ['dislikes', 'Qué no me gusta', 'Ej. No me gusta salir a boliches ni el calor'],
+  ['routine', 'Rutina diaria', 'Ej. Me levanto tarde, entreno a la tarde, ceno temprano'],
+  ['personality', 'Personalidad', 'Ej. Relajada, irónica, directa, cariñosa'],
+  ['boundaries', 'Límites', 'Ej. Nunca paso dirección ni coordino encuentros'],
+]
+const EMPTY_FIELDS = Object.fromEntries([...PERSONA_INPUTS.map(([k]) => [k, '']), ['extra', '']])
+
 export default function Training({ s, notify }) {
   const { api, key: platform } = usePlatform()
   const [text, setText] = useState('')
   const [people, setPeople] = useState([])
   const [me, setMe] = useState('')
   const [about, setAbout] = useState('')
+  const [fields, setFields] = useState(EMPTY_FIELDS)
+  const [rawMode, setRawMode] = useState(false)
   const [lastN, setLastN] = useState(10000)
   const [contact, setContact] = useState('') // '' = estilo general
 
-  useEffect(() => { api('/about').then((r) => setAbout(r.text)) }, [])
+  useEffect(() => {
+    api('/about').then((r) => {
+      setAbout(r.text || '')
+      if (r.fields) setFields({ ...EMPTY_FIELDS, ...r.fields })
+    })
+  }, [])
+
+  const saveAbout = async () => {
+    try {
+      const r = await api('/about', 'PUT', rawMode ? { text: about } : { fields })
+      setAbout(r.text || '')
+      if (r.fields) setFields({ ...EMPTY_FIELDS, ...r.fields })
+      notify('Ficha guardada')
+    } catch (e) { notify('Error: ' + e.message) }
+  }
 
   const onFile = async (e) => {
     const f = e.target.files[0]
@@ -80,10 +108,38 @@ export default function Training({ s, notify }) {
         </div>
       </div>
       <div className="card">
-        <h2>Datos sobre vos</h2>
-        <p className="hint">El bot solo puede afirmar cosas que estén acá (trabajo, gustos, ciudad…). Si no, no inventa.</p>
-        <textarea style={{ minHeight: 160 }} value={about} onChange={(e) => setAbout(e.target.value)} />
-        <div className="row" style={{ marginTop: 10 }}><button className="primary" onClick={() => api('/about', 'PUT', { text: about }).then(() => notify('Guardado'))}>Guardar</button></div>
+        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 4 }}>
+          <h2 style={{ margin: 0 }}>Datos sobre vos (ficha de personalidad)</h2>
+          <button onClick={() => setRawMode((v) => !v)}>{rawMode ? 'Ver ficha guiada' : 'Editar texto libre'}</button>
+        </div>
+        <p className="hint">El bot solo puede afirmar cosas que estén acá (ciudad, gustos, fútbol, rutina…). Si no está acá, no inventa.</p>
+        {rawMode ? (
+          <textarea style={{ minHeight: 160 }} value={about} onChange={(e) => setAbout(e.target.value)} />
+        ) : (
+          <>
+            <div className="row">
+              {PERSONA_INPUTS.slice(0, 3).map(([k, label, ph]) => (
+                <label className="f" key={k}>
+                  {label}
+                  <input value={fields[k]} onChange={(e) => setFields({ ...fields, [k]: e.target.value })} placeholder={ph} />
+                </label>
+              ))}
+            </div>
+            {PERSONA_INPUTS.slice(3).map(([k, label, ph]) => (
+              <div className="row" key={k}>
+                <label className="f">
+                  {label}
+                  <input value={fields[k]} onChange={(e) => setFields({ ...fields, [k]: e.target.value })} placeholder={ph} />
+                </label>
+              </div>
+            ))}
+            <label className="f">
+              Otros datos libres
+              <textarea style={{ minHeight: 90 }} value={fields.extra} onChange={(e) => setFields({ ...fields, extra: e.target.value })} placeholder="Anécdotas, mascotas, detalles extra que quieras que recuerde…" />
+            </label>
+          </>
+        )}
+        <div className="row" style={{ marginTop: 10 }}><button className="primary" onClick={saveAbout}>Guardar ficha</button></div>
       </div>
     </>
   )

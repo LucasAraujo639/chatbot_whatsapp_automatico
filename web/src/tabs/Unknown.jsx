@@ -112,7 +112,11 @@ function Entry({ e, s, notify }) {
         <div className="row" style={{ margin: 0, flexWrap: 'nowrap', minWidth: 0 }}>
         <Avatar url={profile?.photoUrl} name={e.pushName} />
         <div style={{ minWidth: 0 }}>
-          <h2 style={{ margin: 0 }}>{e.number ? '+' + e.number : e.label}{e.pushName && <span className="hint"> · {e.pushName}</span>}</h2>
+          <h2 style={{ margin: 0 }}>
+            {isWhatsApp
+              ? <>{e.number ? '+' + e.number : e.label}{e.pushName && <span className="hint"> · {e.pushName}</span>}</>
+              : (profile?.instagram?.username || e.pushName ? `@${profile?.instagram?.username || e.pushName}` : e.label)}
+          </h2>
           <p className="hint" style={{ margin: 0 }}>
             {time(e.lastAt)} · {statusLabel(t)[e.status]} · {e.messages.length} mensaje{e.messages.length === 1 ? '' : 's'}
             {e.status === 'replied' && toAnswer > 0 && <b> · {toAnswer} sin contestar</b>}
