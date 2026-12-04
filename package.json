@@ -7,7 +7,7 @@
     "test": "node --test test/*.test.js && npm --prefix services/store test",
     "start": "node src/server.js",
     "store": "node --env-file-if-exists=.env services/store/src/server.js",
-    "dev": "concurrently -n store,api,web \"node --env-file-if-exists=.env --watch-path=services/store/src services/store/src/server.js\" \"node --watch-path=src src/server.js\" \"npm --prefix web run dev\"",
+    "dev": "concurrently -n store,api,web \"node --watch-preserve-output --watch-path=services/store/src services/store/src/server.js\" \"node --watch-preserve-output --watch-path=src src/server.js\" \"npm --prefix web run dev\"",
     "build": "npm --prefix web run build",
     "postinstall": "npm --prefix services/store install --no-audit --no-fund",
     "reset:inbox": "node scripts/reset-inbox.js",
