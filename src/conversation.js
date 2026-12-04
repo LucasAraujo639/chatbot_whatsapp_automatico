@@ -3,6 +3,7 @@
 // enviarla con ritmo humano y programar seguimientos. No importa SDKs, disco ni red: todo llega por puertos.
 import { formatIncoming, plainText } from "./reply-parser.js";
 import { createFollowUpScheduler } from "./followup.js";
+import { createEventScheduler } from "./event-scheduler.js";
 import { createMessageBuffer } from "./message-buffer.js";
 import { typingDelayMs } from "./pacing.js";
 import { findContact as findContactByPhone } from "./phone.js";
@@ -47,14 +48,17 @@ export function createConversationService({
   getConfig,
   updateConfig,
   history,           // HistoryStore
+  eventsStore = null,// EventStore opcional (<ns>:events): agenda proactiva por contacto
   messenger,         // Messenger
   respond,           // async (history, { contact, ...opts }) => { parts, blocked }
   log = () => {},    // (kind, text, contact?, words?)
   onUnknown,         // (IncomingMessage) => void: mensaje (tuyo o de la otra persona) en un chat que no está en Contactos
   onChange = () => {},
+  onReplySent = () => {}, // (number, history) => void: gancho post-respuesta (ej. memoria por contacto)
   clock = {},        // { now, random, setTimer, clearTimer } para tests
   findContact = findContactByPhone, // (contacts, ids) => contacto: por teléfono (WhatsApp) o por id de la plataforma
 }) {
+  const now = clock.now ?? Date.now;
   const addresses = new Map(); // number -> última dirección conocida (para escribir por iniciativa propia)
   const reportedUnknown = new Set();
   const contactByNumber = (cfg, number) => cfg.contacts.find((c) => c.number === number);
@@ -84,17 +88,52 @@ export function createConversationService({
     ...clock,
   });
 
+  function canInitiateTo(number) {
+    const address = addresses.get(number) || messenger.addressFor?.(number);
+    if (messenger.canInitiate && !messenger.canInitiate(address)) return false;
+    if (Number.isFinite(messenger.windowMs)) {
+      const lastUser = history.get(number).findLast((m) => m.role === "user" && Number.isFinite(m.ts));
+      if (lastUser && now() - lastUser.ts >= messenger.windowMs) return false;
+    }
+    return true;
+  }
+
+  function isConversingNow(number) {
+    if (messageBuffer.hasPending(number)) return true;
+    const last = history.get(number).at(-1);
+    return Boolean(last && Number.isFinite(last.ts) && now() - last.ts < 3 * MINUTE_MS);
+  }
+
+  const eventScheduler = eventsStore ? createEventScheduler({
+    store: eventsStore,
+    getConfig,
+    canSend: (number) => canReply(number) && !messageBuffer.isManuallyPaused(number),
+    isConnected: () => messenger.isConnected(),
+    canInitiate: canInitiateTo,
+    isConversingNow,
+    send: sendEventReminder,
+    onDeferred: (number, ev) => log("info", `Evento diferido para cuando vuelva a escribir: "${ev.topic}"`, number),
+    onError: (number, e) => log("error", `Recordatorio de evento fallido: ${e.message || e}`, number, e.words),
+    ...clock,
+  }) : null;
+  eventScheduler?.hydrate();
+
   function setContactPaused(number, paused) {
     const contacts = getConfig().contacts.map((c) => (c.number === number ? { ...c, paused } : c));
     updateConfig({ contacts });
-    if (paused) followUps.cancel(number);
+    if (paused) {
+      followUps.cancel(number);
+      eventScheduler?.cancelContact(number);
+    } else {
+      eventScheduler?.syncContact(number);
+    }
     onChange();
   }
 
   // Guarda en el historial lo que el bot le contestó a un contacto y lo persiste.
   function recordReply(number, parts) {
     const h = history.get(number);
-    h.push({ role: "assistant", content: plainText(parts) });
+    h.push({ role: "assistant", content: plainText(parts), ts: now() });
     history.set(number, h.slice(-STORED_MESSAGES));
     history.save();
   }
@@ -125,7 +164,7 @@ export function createConversationService({
     const texts = msgs.map((x) => x.text);
     const joined = texts.join("\n");
     const h = history.get(number);
-    h.push({ role: "user", content: formatIncoming(texts) });
+    h.push({ role: "user", content: formatIncoming(texts), ts: now() });
     const topic = findSensitiveTopic(joined, cfg.sensitiveTopics);
     if (topic) return pauseForTopic(number, contact, topic, joined, cfg);
     const { parts, blocked } = await respond(h.slice(-CONTEXT_MESSAGES), { incomingCount: msgs.length, contact: number });
@@ -134,7 +173,22 @@ export function createConversationService({
     recordReply(number, parts);
 
     await sendParts(number, address, parts, msgs.map((x) => x.ref));
+    eventScheduler?.markDeferredSeen(number);
+    onReplySent(number, history.get(number));
     followUps.arm(number); // si el contacto no contesta, el scheduler decide si insistir
+  }
+
+  // Mensaje proactivo basado en un plan que el contacto contó (ej. "hoy a las 16 voy al supermercado").
+  async function sendEventReminder(number, ev) {
+    followUps.cancel(number);
+    const address = addresses.get(number) || messenger.addressFor(number);
+    const { parts, blocked } = await respond(history.get(number).slice(-CONTEXT_MESSAGES), { eventReminder: ev, contact: number });
+    if (blocked) throw Object.assign(new Error(`Evento bloqueado: usó palabras que no usás (${blocked.join(", ")})`), { words: blocked });
+    if (!parts.length) throw new Error("El modelo no devolvió texto");
+    recordReply(number, parts);
+    log("info", `Mensaje proactivo por agenda: "${ev.topic}"`, number);
+    await sendParts(number, address, parts);
+    followUps.arm(number);
   }
 
   // Mensaje espontáneo cuando el contacto dejó de contestar.
@@ -156,8 +210,17 @@ export function createConversationService({
     }
   }
 
-  // Escribiste vos a mano: el bot calla un rato y no insiste.
-  function onOwnerMessage({ id }, contact, cfg) {
+  // Escribiste vos a mano: se guarda en el historial para mantener coherencia y el bot calla un rato.
+  function onOwnerMessage({ id, text, address }, contact, cfg) {
+    if (address) addresses.set(contact.number, address);
+    const clean = String(text ?? "").trim();
+    if (clean) {
+      const h = history.get(contact.number);
+      h.push({ role: "assistant", content: clean, ts: now(), manual: true });
+      history.set(contact.number, h.slice(-STORED_MESSAGES));
+      history.save();
+      onReplySent(contact.number, history.get(contact.number));
+    }
     messageBuffer.markManual(contact.number);
     followUps.cancel(contact.number);
     log("info", `Detecté un mensaje tuyo escrito a mano (id ${id}); el bot espera ${cfg.manualPauseMin} min.`, contact.number);
@@ -181,5 +244,10 @@ export function createConversationService({
     onIncomingMessage(msg, contact);
   }
 
-  return { receive, setContactPaused };
+  return {
+    receive,
+    setContactPaused,
+    events: eventScheduler,
+    stop: () => eventScheduler?.stop(),
+  };
 }

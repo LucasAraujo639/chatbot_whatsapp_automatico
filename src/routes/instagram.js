@@ -3,7 +3,10 @@ import { parseChatExport, participants, buildProfile } from "../style.js";
 import { createSimulateRouter } from "./simulate.js";
 import { createUnknownRouter } from "./unknown.js";
 import { createVocabularyRouter } from "./vocabulary.js";
+import { createDeliveriesRouter } from "./deliveries.js";
+import { createTemporalRouter } from "./temporal-routes.js";
 import { publicInstagramConfig, withoutMaskedSecrets } from "../instagram-config.js";
+import { parsePersona, formatPersona } from "../persona.js";
 
 // API del panel para el mundo Instagram (/api/instagram/*). Mismas rutas que usa el panel de WhatsApp,
 // pero sobre la config, contactos, estilo y bandeja de Instagram. Todo llega por `ig` (src/instagram-bot.js).
@@ -27,10 +30,20 @@ export function createInstagramRouter({ ig, onChange = () => {} }) {
   const handle = (fn) => (req, res) => { try { res.json(fn(req)); } catch (e) { res.status(400).json({ error: e.message }); } };
   router.get("/contacts/:id/notes", handle((req) => ({ text: ig.styles.readNotes(req.params.id) })));
   router.put("/contacts/:id/notes", handle((req) => { ig.styles.writeNotes(req.params.id, req.body.text); return { ok: true }; }));
+  router.get("/contacts/:id/memory", handle((req) => ({ facts: ig.styles.readMemory(req.params.id) })));
+  router.put("/contacts/:id/memory", handle((req) => ({ facts: ig.styles.writeMemory(req.params.id, req.body?.facts) })));
+  router.delete("/contacts/:id/memory", handle((req) => ({ facts: ig.styles.writeMemory(req.params.id, []) })));
   router.delete("/contacts/:id/style", handle((req) => { ig.styles.deleteContactStyle(req.params.id); changed(); return { ok: true }; }));
 
-  router.get("/about", (_, res) => res.json({ text: ig.styleFiles.readAbout() }));
-  router.put("/about", (req, res) => { ig.styleFiles.writeAbout(req.body.text); res.json({ ok: true }); });
+  router.get("/about", (_, res) => {
+    const text = ig.styleFiles.readAbout();
+    res.json({ text, fields: parsePersona(text) });
+  });
+  router.put("/about", (req, res) => {
+    const text = req.body?.fields ? formatPersona(req.body.fields) : String(req.body?.text ?? "");
+    ig.styleFiles.writeAbout(text);
+    res.json({ ok: true, text, fields: parsePersona(text) });
+  });
 
   // Entrenamiento: acepta el export de Instagram (JSON) o un chat de WhatsApp (.txt).
   const parse = (text) => { try { return parseChatExport(text || ""); } catch { return []; } };
@@ -44,6 +57,7 @@ export function createInstagramRouter({ ig, onChange = () => {} }) {
     return { ok: true };
   }));
 
+  router.use(createTemporalRouter({ styles: ig.styles, eventsStore: ig.eventsStore, getConfig: ig.igConfig, onChange: changed }));
   router.use("/simulate", createSimulateRouter({ getConfig: ig.igConfig, respond: ig.reply }));
   router.use("/vocabulary", createVocabularyRouter({ allowlist: ig.allowlist, onChange: changed }));
   router.use("/unknown", createUnknownRouter({
@@ -52,6 +66,7 @@ export function createInstagramRouter({ ig, onChange = () => {} }) {
     test: (text) => ig.greet([text]),
     onChange: changed,
   }));
+  router.use("/deliveries", createDeliveriesRouter({ service: ig.deliveries, onChange: changed }));
 
   return router;
 }

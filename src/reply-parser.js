@@ -1,12 +1,13 @@
 // Formato de salida del modelo: mensajes separados por una línea "---".
 // Cada mensaje puede empezar con "[N]" = responde (cita) al mensaje N del contacto.
 const SEPARATOR = /\n---\n/;
+const TIME_ECHO_TAG = /^\[Enviado:[^\]]*\]\s*/i;
 const REPLY_TAG = /^\[(\d+)\]\s*/;
 
 export function parseReply(text, incomingCount = 0) {
   return text
     .split(SEPARATOR)
-    .map((raw) => raw.trim())
+    .map((raw) => raw.trim().replace(TIME_ECHO_TAG, "").trim())
     .filter(Boolean)
     .map((raw) => {
       const tag = raw.match(REPLY_TAG);

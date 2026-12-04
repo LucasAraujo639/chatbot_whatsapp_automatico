@@ -62,12 +62,12 @@ test("junta los mensajes del contacto, pide la respuesta y la envía con 'escrib
   s.conversation.receive(incoming("estás?"));
   await s.fire();
   assert.equal(s.respondCalls.length, 1);
-  assert.deepEqual(s.respondCalls[0].history, [{ role: "user", content: "[1] hola\n[2] estás?" }]);
+  assert.deepEqual(s.respondCalls[0].history, [{ role: "user", content: "[1] hola\n[2] estás?", ts: 1_000_000 }]);
   assert.equal(s.respondCalls[0].opts.incomingCount, 2);
   assert.equal(s.respondCalls[0].opts.contact, NUMBER); // para usar el estilo propio del contacto
   assert.deepEqual(s.sent, [{ address: "chat-1", text: "hola", quoted: { id: "estás?" } }]);
   assert.equal(s.typing.length, 1);
-  assert.deepEqual(s.store[NUMBER].at(-1), { role: "assistant", content: "hola" });
+  assert.deepEqual(s.store[NUMBER].at(-1), { role: "assistant", content: "hola", ts: 1_000_000 });
   assert.ok(s.saves >= 1);
 });
 
@@ -98,9 +98,10 @@ test("respuesta bloqueada por el guard: avisa y no envía", async () => {
   assert.ok(s.logs.some((l) => l.kind === "alert" && l.words?.includes("querido")));
 });
 
-test("si el dueño escribió a mano, el bot espera la pausa antes de contestar", async () => {
+test("si el dueño escribió a mano, se guarda en el historial con timestamp y el bot espera la pausa antes de contestar", async () => {
   const s = setup();
-  s.conversation.receive(incoming("yo", { fromOwner: true }));
+  s.conversation.receive(incoming("recién salgo del gym", { fromOwner: true }));
+  assert.deepEqual(s.store[NUMBER], [{ role: "assistant", content: "recién salgo del gym", ts: 1_000_000, manual: true }]);
   s.conversation.receive(incoming("hola"));
   await s.fire();
   assert.deepEqual(s.sent, []);
@@ -108,6 +109,9 @@ test("si el dueño escribió a mano, el bot espera la pausa antes de contestar",
   s.advance(31 * 60_000);
   await s.fire();
   assert.equal(s.sent.length, 1);
+  // Cuando el bot retoma, ve en el historial lo que el dueño escribió a mano
+  assert.equal(s.respondCalls[0].history[0].content, "recién salgo del gym");
+  assert.equal(s.respondCalls[0].history[0].manual, true);
 });
 
 test("contacto deshabilitado o desconocido: no responde; el desconocido se reporta una sola vez", async () => {

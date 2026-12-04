@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { localTime, dayPart, timeBlock, wrongGreeting, fixGreetings, greetingFor } from "../src/time-context.js";
+import { localTime, localDateTime, dayPart, timeBlock, wrongGreeting, fixGreetings, greetingFor, formatHistoryForModel, todaySummaryBlock } from "../src/time-context.js";
 import { respond, buildSystemPrompt } from "../src/responder.js";
 import { buildLexicon } from "../src/lexicon.js";
 
@@ -192,4 +192,64 @@ test("respond: también corrige el saludo de un seguimiento de madrugada", async
   const d = makeDeps(["buen día amor", "buen día amor"], at(5)); // 02:00
   const r = await respond([{ role: "assistant", content: "hola" }], { followUp: { attempt: 0, minutesSilent: 20 } }, d);
   assert.equal(r.parts[0].text, "buenas noches amor");
+});
+
+test("timeBlock y localDateTime incluyen fecha completa y claves calendario", () => {
+  // 2026-12-04 13:05 UTC = viernes 04/12/2026 10:05 en Buenos Aires
+  const fri = Date.UTC(2026, 11, 4, 13, 5);
+  const dt = localDateTime(fri, TZ);
+  assert.equal(dt.dateKey, "2026-12-04");
+  assert.equal(dt.dateLabel, "04/12/2026");
+  assert.equal(dt.timeLabel, "10:05");
+  assert.equal(dt.dayName, "viernes");
+  assert.match(timeBlock(fri, TZ), /10:05 \(mañana\) del viernes 04\/12\/2026/);
+});
+
+test("formatHistoryForModel anota cambios de día/hora en user, deja limpio assistant y respeta historiales sin ts", () => {
+  const wed10 = Date.UTC(2026, 11, 2, 13, 0);  // mié 02/12/2026 10:00 AR
+  const thu18 = Date.UTC(2026, 11, 3, 21, 30); // jue 03/12/2026 18:30 AR
+  const fri09 = Date.UTC(2026, 11, 4, 12, 15); // vie 04/12/2026 09:15 AR
+  const fri0920 = Date.UTC(2026, 11, 4, 12, 20); // 5 min después: mismo bloque
+  const nowFri10 = Date.UTC(2026, 11, 4, 13, 5);
+
+  const formatted = formatHistoryForModel([
+    { role: "user", content: "comí milanesas", ts: wed10 },
+    { role: "assistant", content: "qué rico a esta hora jaja", ts: wed10 + 60_000, manual: true },
+    { role: "user", content: "mañana voy al super", ts: thu18 },
+    { role: "user", content: "buen día", ts: fri09 },
+    { role: "user", content: "cómo estás?", ts: fri0920 },
+    { role: "user", content: "sin fecha" },
+  ], nowFri10, TZ);
+
+  assert.equal(formatted[0].content, "[Enviado: mié 02/12/2026 10:00]\ncomí milanesas");
+  // assistant nunca lleva prefijo horario ni campos extra (`ts`, `manual`)
+  assert.deepEqual(formatted[1], { role: "assistant", content: "qué rico a esta hora jaja" });
+  assert.equal(formatted[2].content, "[Enviado: Ayer jue 03/12/2026 18:30]\nmañana voy al super");
+  assert.equal(formatted[3].content, "[Enviado: Hoy 09:15]\nbuen día");
+  assert.equal(formatted[4].content, "cómo estás?"); // solo 5 min después: no ensucia cada línea
+  assert.deepEqual(formatted[5], { role: "user", content: "sin fecha" });
+});
+
+test("todaySummaryBlock resume lo hablado hoy para no repetir preguntas en el mismo día", async () => {
+  const wed10 = Date.UTC(2026, 11, 2, 13, 0);
+  const fri09 = Date.UTC(2026, 11, 4, 12, 0);   // 09:00 AR
+  const fri0902 = Date.UTC(2026, 11, 4, 12, 2); // 09:02 AR
+  const fri13 = Date.UTC(2026, 11, 4, 16, 0);   // 13:00 AR
+
+  const h = [
+    { role: "user", content: "comí milanesas", ts: wed10 },
+    { role: "user", content: "hola!", ts: fri09 },
+    { role: "assistant", content: "hola amor qué hacés hoy?", ts: fri0902 },
+    { role: "user", content: "acá almorzando", ts: fri13 },
+  ];
+  const summary = todaySummaryBlock(h, fri13, TZ);
+  assert.match(summary, /Lo que ya hablaron HOY \(viernes 04\/12\/2026\)/);
+  assert.match(summary, /\[09:02\] Vos: hola amor qué hacés hoy\?/);
+  assert.doesNotMatch(summary, /milanesas/); // fue el miércoles, no hoy
+  assert.doesNotMatch(summary, /acá almorzando/); // es el mensaje entrante actual
+
+  const d = makeDeps(["qué rico"], fri13);
+  await respond(h, {}, d);
+  assert.match(d.calls[0].system, /NO vuelvas a hacer preguntas que ya hiciste hoy/);
+  assert.match(d.calls[0].system, /Nunca vuelvas a hacer en el mismo día una pregunta que ya hiciste hoy/);
 });

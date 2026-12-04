@@ -52,5 +52,6 @@ export function createMessageBuffer({
     // El dueño escribió a mano: el bot calla `manualPauseMin` minutos.
     markManual: (number) => manualUntil.set(number, now() + getConfig().manualPauseMin * MINUTE_MS),
     isManuallyPaused: (number) => manualWaitMs(number) > 0,
+    hasPending: (number) => (buffers.get(number)?.msgs.length ?? 0) > 0,
   };
 }

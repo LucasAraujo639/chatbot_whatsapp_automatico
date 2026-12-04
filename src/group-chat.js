@@ -76,7 +76,7 @@ export function createGroupService({
     st.lastTurnAt = now(); // el turno se consume aunque el modelo falle: no se insiste antes de X minutos
     const texts = msgs.map((m) => `${m.sender}: ${m.text}`);
     const h = history.get(id);
-    h.push({ role: "user", content: formatIncoming(texts) });
+    h.push({ role: "user", content: formatIncoming(texts), ts: now() });
     history.set(id, h.slice(-STORED_MESSAGES));
 
     const topic = findSensitiveTopic(msgs.map((m) => m.text).join("\n"), cfg.sensitiveTopics);
@@ -91,7 +91,7 @@ export function createGroupService({
     const { parts, blocked } = await respond(history.get(id).slice(-CONTEXT_MESSAGES), { incomingCount: msgs.length, contact: id, group: true });
     if (blocked) { history.save(); return log("alert", `Respuesta bloqueada en el grupo: usó palabras que no usás (${blocked.join(", ")}).`, id, blocked); }
     if (!parts.length) { history.save(); return log("error", "El modelo no devolvió texto", id); }
-    history.get(id).push({ role: "assistant", content: plainText(parts) });
+    history.get(id).push({ role: "assistant", content: plainText(parts), ts: now() });
     history.save();
     await sendParts(id, st.address, parts, msgs.map((m) => m.ref));
     if (st.pending.length) schedule(id); // llegaron mensajes mientras se enviaba
@@ -105,7 +105,14 @@ export function createGroupService({
     const st = stateOf(id);
     st.address = msg.address;
     if (msg.fromOwner) {
-      // Escribiste vos en el grupo: eso cuenta como el turno y el bot espera X minutos desde ahora.
+      // Escribiste vos en el grupo: se registra en el historial, cuenta como el turno y espera X minutos.
+      const clean = String(msg.text ?? "").trim();
+      if (clean) {
+        const h = history.get(id);
+        h.push({ role: "assistant", content: clean, ts: now(), manual: true });
+        history.set(id, h.slice(-STORED_MESSAGES));
+        history.save();
+      }
       st.lastTurnAt = now();
       return log("info", `Escribiste vos en el grupo; el bot espera ${getConfig().groups.intervalMin} min para hablar.`, id);
     }

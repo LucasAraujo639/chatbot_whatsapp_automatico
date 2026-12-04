@@ -7,20 +7,50 @@ import { detectIntent, repliesForIntent, isFarewell, sheIsLeaving, farewellPairs
 import { unknownWords, wordSet } from "./lexicon.js";
 import { normalize } from "./topics.js";
 import { pickBurstSize, limitParts, normalizeBurst } from "./pacing.js";
-import { timeBlock, localTime, wrongGreeting, fixGreetings } from "./time-context.js";
+import { timeBlock, localDateTime, wrongGreeting, fixGreetings, formatHistoryForModel, todaySummaryBlock } from "./time-context.js";
+import { normalizeEpisodes, formatEpisodeLine } from "./contact-memory.js";
+import { normalizeOwnerWeek, formatOwnerWeekBlock } from "./owner-context.js";
+import { formatPendingEventsBlock } from "./event-scheduler.js";
 
 // Cuántos mensajes del historial se le pasan al modelo como contexto.
 export const CONTEXT_MESSAGES = 30;
 
 const INTENT_OPTIONS = 6;
 const EXAMPLES = 8;
-const stripMarkers = (t) => t.replace(/^\[\d+\]\s*/gm, "");
+const stripMarkers = (t) => String(t ?? "").replace(/^\[Enviado:[^\]]*\]\s*/gim, "").replace(/^\[\d+\]\s*/gm, "");
 const lastUserText = (history) => stripMarkers(history.findLast((m) => m.role === "user")?.content ?? "");
 const shuffle = (arr, rng) => arr.map((v) => [rng(), v]).sort((a, b) => a[0] - b[0]).map(([, v]) => v);
 const asExample = (me) => me.join("\n---\n");
 
+function salesBlock(sales) {
+  if (!sales?.enabled) return "";
+  const mp = (sales.mercadopago || "").trim();
+  const packs = (sales.packs ?? []).filter((p) => p?.name);
+  if (!mp && !packs.length) return "";
+  const lines = ["Venta de packs (solo por MercadoPago):"];
+  if (packs.length) {
+    lines.push("Packs disponibles:");
+    for (const p of packs) lines.push(`- ${p.name}${p.price ? ` (${p.price})` : ""}`);
+  }
+  if (mp) lines.push(`Datos de MercadoPago para transferir: ${mp}`);
+  lines.push("Regla estricta de entregas: para comprar, pedile que transfiera por MercadoPago y te mande la captura del comprobante por acá. NUNCA digas que ya le mandaste el pack ni que se lo estás mandando, ni inventes links: el link se envía aparte únicamente cuando se verifica el pago.");
+  return `\n${lines.join("\n")}\n`;
+}
+
+function memoryBlock(memory) {
+  const facts = Array.isArray(memory) ? memory.filter(Boolean) : [];
+  if (!facts.length) return "";
+  return `\nLo que recordás de esta persona (de charlas anteriores; usalo con naturalidad solo si viene al caso, sin repetirlo todo junto):\n${facts.map((f) => `- ${f}`).join("\n")}\n`;
+}
+
+function episodesBlock(episodes) {
+  const list = Array.isArray(episodes) ? episodes.filter((e) => e?.summary) : [];
+  if (!list.length) return "";
+  return `\nCosas puntuales de estos últimos días con esta persona (con su fecha y hora; recordalas con naturalidad si vienen al caso y no vuelvas a preguntarle algo que ya te contó):\n${list.map((e) => `- ${formatEpisodeLine(e)}`).join("\n")}\n`;
+}
+
 // Prompt puro (sin I/O) para poder testearlo. Las reglas van al final, donde más pesan para un modelo chico.
-export function buildSystemPrompt({ platform = "WhatsApp", name = DEFAULT_OWNER_NAME, about = "", notes = "", ownStyle = false, group = false, profile = null, corpus = null, lexicon = null, allowlist = [], history = [], burstTarget = null, timeContext = "", rng = Math.random }) {
+export function buildSystemPrompt({ platform = "WhatsApp", name = DEFAULT_OWNER_NAME, about = "", ownerWeek = [], notes = "", memory = [], episodes = [], pendingEvents = [], ownStyle = false, group = false, profile = null, corpus = null, lexicon = null, allowlist = [], history = [], burstTarget = null, timeContext = "", todayContext = "", eventsContext = "", sales = null, rng = Math.random }) {
   const incoming = lastUserText(history);
   const intent = incoming ? detectIntent(incoming) : null;
 
@@ -48,14 +78,14 @@ ${group ? `Estás en un GRUPO de ${platform} con varias personas. Sus mensajes l
 ${lexicon?.top?.length ? `\nVocabulario real de ${name} (palabras y apodos que usa; no uses otros): ${[...lexicon.top, ...allowlist].join(", ")}\n` : ""}
 Datos sobre ${name}:
 ${about}
-
+${formatOwnerWeekBlock(ownerWeek)}
 ${ownStyle ? `Ejemplos reales de charlas anteriores con ESTA persona (esta persona → ${name}). Así le hablás: copiá el tono, los apodos y la forma, pero nunca repitas lo que cuentan (pasó en otro momento):` : `Ejemplos reales de situaciones parecidas (otra persona → ${name}). Son de otras charlas: copiá solo el tono y la forma, nunca lo que cuentan:`}
 ${examples}
-${intentBlock}${notes.trim() ? `\nCómo le hablás a esta persona (respetalo siempre):\n${notes.trim()}\n` : ""}
+${intentBlock}${notes.trim() ? `\nCómo le hablás a esta persona (respetalo siempre):\n${notes.trim()}\n` : ""}${memoryBlock(memory)}${episodesBlock(episodes)}${eventsContext || formatPendingEventsBlock(pendingEvents)}${todayContext}${salesBlock(sales)}
 ${timeContext ? `${timeContext}\n` : ""}REGLAS (en orden de prioridad):
 1. Respondé SOLO a lo que la otra persona dijo en sus últimos mensajes y seguí el hilo de la charla. Prohibido introducir temas, planes, personas, lugares o hechos nuevos que no hayan aparecido en la conversación.
-2. Hacé una pregunta solo si continúa exactamente el mismo tema; si no, no preguntes.
-3. Sobre tu vida (estudio, facultad, trabajo, familia, salud, mudanzas, fechas, qué hiciste o vas a hacer) afirmá únicamente lo que está en "Datos sobre ${name}" o lo que ya dijiste en esta charla. Si te preguntan algo que no está ahí, NO afirmes ni niegues nada y no inventes historias ni cuándo pasó: contestá corto y vago, sin datos concretos, o devolvé la pregunta. Si la otra persona te recuerda algo que le contaste, no la contradigas.
+2. Hacé una pregunta solo si continúa exactamente el mismo tema; si no, no preguntes. Nunca vuelvas a hacer en el mismo día una pregunta que ya hiciste hoy (ej. cómo está, qué hace, qué comió) ni preguntes algo que ya te contó.
+3. Sobre tu vida (estudio, facultad, trabajo, familia, salud, mudanzas, fechas, qué hiciste o vas a hacer) afirmá únicamente lo que está en "Datos sobre ${name}", en "Tu semana / hoy" o lo que ya dijiste en esta charla. Si algo en "Tu semana / hoy" cambia o contradice tu rutina habitual, priorizá "Tu semana / hoy". Si te preguntan algo que no está ahí, NO afirmes ni niegues nada y no inventes historias ni cuándo pasó: contestá corto y vago, sin datos concretos, o devolvé la pregunta. Si la otra persona te recuerda algo que le contaste, no la contradigas.
 4. Usá solo palabras, apodos, risas y emojis que aparezcan en su vocabulario o en los ejemplos. Nunca inventes formas nuevas de saludar ni de escribir.
 5. Mismo largo y forma que los ejemplos: respuestas cortas y naturales, como chat real. Nunca copies de los ejemplos hechos, personas, días, horarios, tiempos ni anécdotas: pasaron en otra charla y acá no tienen sentido.
 6. Sé coherente con lo que ${name} YA dijo en esta conversación (los mensajes "assistant" son tuyos): si dijiste que estabas comiendo, estás comiendo; nunca te contradigas ni cambies la historia.
@@ -79,6 +109,12 @@ const burstInstruction = (n) =>
 const followUpInstruction = ({ attempt, minutesSilent }) =>
   `[Instrucción interna, no es un mensaje de la otra persona] La otra persona no contestó hace ${minutesSilent} minutos y es tu seguimiento número ${attempt + 1}. Escribí por tu cuenta un mensaje corto y natural para retomar la charla: sin reprochar, sin presionar, sin repetir lo que ya dijiste.`;
 
+const eventReminderInstruction = (ev, nowMs, timezone) => {
+  const nowLabel = localDateTime(nowMs, timezone).timeLabel;
+  const evLabel = Number.isFinite(ev?.eventAtMs) ? localDateTime(ev.eventAtMs, timezone).timeLabel : "";
+  return `[Instrucción interna, no es un mensaje de la otra persona] Esta persona te había contado que hoy${evLabel ? ` a las ${evLabel}` : ""} iba a "${ev.topic}", y ahora son las ${nowLabel}. Escribile por tu cuenta un mensaje corto y natural con tu estilo preguntándole si está yendo, preparándose o cómo viene con eso, sin sonar robótico ni como alarma.`;
+};
+
 const correctionInstruction = (words, name) =>
   `[Corrección interna, no es un mensaje de la otra persona] Tu respuesta usó palabras que ${name} nunca escribe: ${words.map((w) => `"${w}"`).join(", ")}. Reescribila con el mismo sentido usando solo su vocabulario y las formas de los ejemplos.`;
 
@@ -90,7 +126,7 @@ const greetingCorrection = (bad, hour) =>
  * @typedef {object} ResponderDeps
  * @property {() => object} getConfig
  * @property {(provider: object, system: string, messages: Array<{ role: string, content: string }>) => Promise<string>} chat  El modelo.
- * @property {(contact?: string) => import("./adapters/style-files.js").StyleData & { notes?: string, ownStyle?: boolean }} load  Estilo entrenado (el del contacto si tiene uno propio), "Datos sobre vos" y notas del contacto.
+ * @property {(contact?: string) => import("./adapters/style-docs.js").StyleData & { notes?: string, ownStyle?: boolean }} load  Estilo entrenado (el del contacto si tiene uno propio), "Datos sobre vos" y notas del contacto.
  * @property {() => number} [random]
  * @property {() => number} [now]
  */
@@ -103,18 +139,32 @@ const greetingCorrection = (bad, hour) =>
  *  - flagged: palabras ajenas detectadas (aunque se hayan corregido): la UI ofrece agregarlas a las permitidas.
  */
 /** @param {ResponderDeps} deps */
-export async function respond(history, { followUp, incomingCount = 0, contact, group = false } = {}, deps) {
+export async function respond(history, { followUp, eventReminder, incomingCount = 0, contact, group = false } = {}, deps) {
   const cfg = deps.getConfig();
-  const data = deps.load(contact);
+  const nowMs = (deps.now ?? Date.now)();
+  const { hour, dateKey } = localDateTime(nowMs, cfg.timezone);
+  const data = deps.load(contact, dateKey);
+  const activeEpisodes = normalizeEpisodes(data.episodes, { nowDateKey: dateKey });
+  const activeOwnerWeek = normalizeOwnerWeek(data.ownerWeek, { nowDateKey: dateKey });
+  const pendingEvents = Array.isArray(data.pendingEvents) ? data.pendingEvents : [];
   const random = deps.random ?? Math.random;
   const burstTarget = pickBurstSize(cfg.burst, random);
   const name = ownerNameOf(cfg, data.profile);
-  const nowMs = (deps.now ?? Date.now)();
-  const { hour } = localTime(nowMs, cfg.timezone);
-  const system = buildSystemPrompt({ ...data, name, group, platform: cfg.platformName, history, burstTarget, timeContext: timeBlock(nowMs, cfg.timezone), rng: random });
-  const base = followUp ? [...history, { role: "user", content: followUpInstruction(followUp) }] : history;
+  const todayContext = todaySummaryBlock(history, nowMs, cfg.timezone);
+  const eventsContext = formatPendingEventsBlock(pendingEvents, nowMs, cfg.timezone);
+  const system = buildSystemPrompt({ ...data, episodes: activeEpisodes, ownerWeek: activeOwnerWeek, pendingEvents, name, group, platform: cfg.platformName, history, burstTarget, timeContext: timeBlock(nowMs, cfg.timezone), todayContext, eventsContext, sales: cfg.sales, rng: random });
+  const formattedHistory = formatHistoryForModel(history, nowMs, cfg.timezone);
+  const base = eventReminder
+    ? [...formattedHistory, { role: "user", content: eventReminderInstruction(eventReminder, nowMs, cfg.timezone) }]
+    : followUp
+      ? [...formattedHistory, { role: "user", content: followUpInstruction(followUp) }]
+      : formattedHistory;
   const guardOn = cfg.guard?.enabled && data.lexicon?.words;
-  const allowed = wordSet(data.about, data.notes ?? "", ...(data.allowlist ?? []), ...history.slice(-10).map((m) => stripMarkers(m.content)));
+  const salesWords = cfg.sales?.enabled ? [cfg.sales.mercadopago ?? "", ...(cfg.sales.packs ?? []).flatMap((p) => [p.name ?? "", p.price ?? ""])] : [];
+  const episodeWords = activeEpisodes.map((e) => e.summary);
+  const ownerWeekWords = activeOwnerWeek.map((w) => w.summary);
+  const eventWords = [...pendingEvents.map((e) => e.topic), ...(eventReminder?.topic ? [eventReminder.topic] : [])];
+  const allowed = wordSet(data.about, ...ownerWeekWords, data.notes ?? "", ...(data.memory ?? []), ...episodeWords, ...eventWords, ...salesWords, ...(data.allowlist ?? []), ...history.slice(-10).map((m) => stripMarkers(m.content)));
   const notes = [];
   const flagged = new Set(); // todas las palabras ajenas detectadas, para ofrecer "Permitir"
 

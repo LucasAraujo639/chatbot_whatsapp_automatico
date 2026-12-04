@@ -164,20 +164,26 @@ export function createInstagramAdapter({
     } catch { return ""; }
   }
 
-  // Traduce un evento `messaging` del webhook. Devuelve el IncomingMessage o null si no es un mensaje de texto.
+  // Traduce un evento `messaging` del webhook. Acepta texto y/o imágenes adjuntas (ej. capturas de comprobantes).
   async function translate(ev) {
     const m = ev.message;
-    if (!m || m.is_deleted || m.is_unsupported || typeof m.text !== "string" || !m.text.trim()) return null;
+    if (!m || m.is_deleted || m.is_unsupported) return null;
+    const text = typeof m.text === "string" ? m.text.trim() : "";
+    const attachments = (Array.isArray(m.attachments) ? m.attachments : [])
+      .filter((a) => a?.type === "image" && a?.payload?.url)
+      .map((a) => ({ type: "image", url: String(a.payload.url) }));
+    if (!text && !attachments.length) return null;
     const echo = !!m.is_echo;
     const other = String(echo ? ev.recipient?.id : ev.sender?.id ?? "");
     if (!other) return null;
-    if (echo && isBotEcho(m.mid, other, m.text)) return null;
+    if (echo && isBotEcho(m.mid, other, text)) return null;
     if (!echo) lastIncomingAt.set(other, Number(ev.timestamp) || now());
     const username = await usernameOf(other);
     return {
       phones: [other],
       address: other,
-      text: m.text,
+      text,
+      ...(attachments.length && { attachments }),
       ref: m.mid,
       id: m.mid,
       fromOwner: echo,
@@ -204,7 +210,9 @@ export function createInstagramAdapter({
 
   /** @type {import("../conversation.js").Messenger} */
   const messenger = {
+    windowMs: WINDOW_MS,
     isConnected: () => connection === "open",
+    canInitiate: (igsid) => !lastIncomingAt.has(String(igsid)) || insideWindow(String(igsid)),
     addressFor: (igsid) => String(igsid),
     async showTyping(igsid, ms) {
       requireOpen();
