@@ -13,7 +13,7 @@ const USER = "6543210987654321";
 const sign = (body, secret) => "sha256=" + crypto.createHmac("sha256", secret).update(body).digest("hex");
 
 // Graph API falsa: registra los pedidos y contesta según la ruta.
-function fakeGraph({ failSend = false } = {}) {
+function fakeGraph({ failSend = false, failQuoted = false } = {}) {
   const calls = [];
   let n = 0;
   const fetch = async (url, opts = {}) => {
@@ -24,6 +24,7 @@ function fakeGraph({ failSend = false } = {}) {
     if (u.pathname.endsWith("/me")) return json({ user_id: ACCOUNT, username: "mi_cuenta" });
     if (u.pathname.endsWith("/me/messages")) {
       if (body.sender_action) return json({ recipient_id: USER });
+      if (failQuoted && body.reply_to) return json({ error: { message: "Invalid message id" } }, false);
       return failSend ? json({ error: { message: "falló" } }, false) : json({ recipient_id: USER, message_id: `mid.bot${++n}` });
     }
     if (u.pathname.endsWith(`/${USER}`)) return json({ username: "ana.ig", name: "Ana", follower_count: 120, is_user_follow_business: true });
@@ -133,18 +134,72 @@ test("ecos: lo que mandó el bot se descarta (aunque el eco llegue antes que el 
   assert.deepEqual(t.received[1].phones, [USER]);
 });
 
-test("send y typing usan la Graph API con el formato de Instagram", async () => {
+test("send y typing usan la Graph API con el formato de Instagram (con y sin reply_to)", async () => {
   const t = setupAdapter();
   await t.adapter.start();
   await t.adapter.messenger.showTyping(USER, 1000);
   await t.adapter.messenger.send(USER, "hola", { quoted: "mid.x" });
+  await t.adapter.messenger.send(USER, "todo bien?");
   const posts = t.graph.calls.filter((c) => c.method === "POST");
   assert.deepEqual(posts.map((c) => c.body), [
     { recipient: { id: USER }, sender_action: "typing_on" },
-    { recipient: { id: USER }, message: { text: "hola" } },
+    { recipient: { id: USER }, message: { text: "hola" }, reply_to: { mid: "mid.x" } },
+    { recipient: { id: USER }, message: { text: "todo bien?" } },
   ]);
   assert.equal(posts[1].path, "/v23.0/me/messages");
   assert.equal(posts[1].params.access_token, "tok");
+});
+
+test("si Instagram rechaza reply_to, reintenta sin citar para no perder el mensaje", async () => {
+  const t = setupAdapter({ failQuoted: true });
+  await t.adapter.start();
+  await t.adapter.messenger.send(USER, "hola", { quoted: "mid.viejo" });
+  const posts = t.graph.calls.filter((c) => c.method === "POST");
+  assert.deepEqual(posts.map((c) => c.body), [
+    { recipient: { id: USER }, message: { text: "hola" }, reply_to: { mid: "mid.viejo" } },
+    { recipient: { id: USER }, message: { text: "hola" } },
+  ]);
+});
+
+test("conversación en Instagram: múltiples mensajes seguidos y cita a un mensaje específico", async () => {
+  const t = setupAdapter();
+  let config = {
+    dryRun: false, paused: false, debounceMinSec: 0, debounceMaxSec: 0, manualPauseMin: 30, ownerNumber: "",
+    burst: { min: 2, max: 3 }, typing: { minSec: 1, maxSec: 1 }, sensitiveTopics: [], followUp: { enabled: false },
+    contacts: [{ number: USER, enabled: true, paused: false }],
+  };
+  const timers = [];
+  const conversation = createConversationService({
+    getConfig: () => config,
+    updateConfig: (p) => { config = { ...config, ...p }; },
+    history: { get: () => [], set() {}, save() {} },
+    messenger: t.adapter.messenger,
+    respond: async () => ({
+      parts: [
+        { text: "jaja sí mal", replyTo: 2 },
+        { text: "después te cuento bien", replyTo: null },
+      ],
+      blocked: null,
+    }),
+    findContact: (contacts, ids) => contacts.find((c) => ids.includes(c.number)),
+    clock: { now: () => t.time, random: () => 0, setTimer: (fn) => { timers.push(fn); return timers.length; }, clearTimer() {} },
+  });
+  await t.adapter.start();
+  const forward = async (ev) => {
+    await t.adapter.handleWebhook(ev);
+    while (t.received.length) conversation.receive(t.received.shift());
+  };
+  await forward(incoming("che fuiste al gym?", { mid: "mid.1", timestamp: t.time }));
+  await forward(incoming("re llovía hoy", { mid: "mid.2", timestamp: t.time }));
+  await timers[0]();
+  const posts = t.graph.calls.filter((c) => c.method === "POST");
+  assert.deepEqual(posts.map((c) => c.body), [
+    { recipient: { id: USER }, sender_action: "typing_on" },
+    { recipient: { id: USER }, message: { text: "jaja sí mal" }, reply_to: { mid: "mid.2" } },
+    { recipient: { id: USER }, sender_action: "typing_on" },
+    { recipient: { id: USER }, message: { text: "después te cuento bien" } },
+  ]);
+  t.adapter.stop();
 });
 
 test("sin conexión o fuera de la ventana de 24 h no se envía", async () => {

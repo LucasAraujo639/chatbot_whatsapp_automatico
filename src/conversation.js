@@ -145,7 +145,7 @@ export function createConversationService({
       await messenger.showTyping(address, typingDelayMs(getConfig().typing));
       const quoted = replyTo ? quotable[replyTo - 1] : undefined;
       await messenger.send(address, text, { quoted });
-      log("out", text, number);
+      log("out", replyTo ? `↩ ${replyTo}: ${text}` : text, number);
     }
   }
 

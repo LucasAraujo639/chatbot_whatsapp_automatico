@@ -19,6 +19,10 @@ export function createMessageBuffer({
   const manualUntil = new Map(); // number -> timestamp hasta el que el bot calla
 
   const manualWaitMs = (number) => (manualUntil.get(number) || 0) - now();
+  const debounceMs = () => {
+    const { debounceMinSec: lo, debounceMaxSec: hi } = getConfig();
+    return (lo + random() * Math.max(0, hi - lo)) * 1000;
+  };
 
   function schedule(number, b, delayMs) {
     clearTimer(b.timer);
@@ -27,6 +31,7 @@ export function createMessageBuffer({
 
   async function flush(number) {
     const b = buffers.get(number);
+    if (!b || b.delivering) return;
     const msgs = b.msgs.splice(0);
     if (!msgs.length || !canReply(number)) return;
     const waitMs = manualWaitMs(number);
@@ -36,18 +41,24 @@ export function createMessageBuffer({
       schedule(number, b, waitMs + RETRY_MARGIN_MS);
       return onWait(number, waitMs);
     }
-    await deliver(number, msgs, b.jid);
+    b.delivering = true;
+    try {
+      await deliver(number, msgs, b.jid);
+    } finally {
+      b.delivering = false;
+      // Si llegaron más mensajes mientras el bot estaba generando/enviando, se agrupan con una nueva espera.
+      if (b.msgs.length) schedule(number, b, debounceMs());
+    }
   }
 
   return {
     // Mensaje del contacto: se acumula y reinicia la espera.
     add(number, msg, jid) {
-      const b = buffers.get(number) || { msgs: [], timer: null };
+      const b = buffers.get(number) || { msgs: [], timer: null, delivering: false };
       b.msgs.push(msg);
       b.jid = jid;
-      const { debounceMinSec: lo, debounceMaxSec: hi } = getConfig();
-      schedule(number, b, (lo + random() * Math.max(0, hi - lo)) * 1000);
       buffers.set(number, b);
+      if (!b.delivering) schedule(number, b, debounceMs());
     },
     // El dueño escribió a mano: el bot calla `manualPauseMin` minutos.
     markManual: (number) => manualUntil.set(number, now() + getConfig().manualPauseMin * MINUTE_MS),

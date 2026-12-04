@@ -24,6 +24,8 @@ export const DEFAULTS = {
   // Ritmo de envío: mensajes seguidos por respuesta y segundos "escribiendo…" antes de cada uno (al azar entre min y max).
   burst: { min: 1, max: 3 },
   typing: { minSec: 2, maxSec: 6 },
+  // Estilo de escritura: "informal" (chat relajado), "balanced" (equilibrado) o "formal".
+  replyStyle: "informal",
   // Control de fidelidad: rechaza respuestas con palabras que el dueño nunca usa y las reintenta.
   guard: { enabled: true, maxRetries: 2 },
   // Seguimientos: el bot escribe solo si el contacto deja de contestar. Desactivado por defecto.

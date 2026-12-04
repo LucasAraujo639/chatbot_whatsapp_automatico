@@ -1,6 +1,7 @@
 // Contexto horario y temporal: le dice al modelo qué fecha y hora es, anota saltos temporales en el historial
 // y corrige saludos que no corresponden a esa hora.
 export const DEFAULT_TIMEZONE = "America/Argentina/Buenos_Aires";
+export const DAY_CUTOFF_HOUR = 5; // el "día conversacional" corta a las 05:00 (00:00–04:59 sigue siendo el día anterior)
 
 const DAY_NAMES = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
 const SHORT_DAYS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
@@ -129,12 +130,56 @@ export function formatHistoryForModel(history = [], nowMs = Date.now(), timezone
   });
 }
 
-// Resume lo que YA se habló en el día actual (`today.dateKey`) para que el modelo no pregunte dos veces lo mismo hoy.
+// Clave de "día conversacional" ("YYYY-MM-DD"): antes de `cutoffHour` (por defecto 05:00) pertenece al día anterior,
+// para no cortar charlas de madrugada a medianoche y sí iniciar hilo nuevo al despertar.
+export function conversationDayKey(tsMs, timezone = DEFAULT_TIMEZONE, cutoffHour = DAY_CUTOFF_HOUR) {
+  const dt = localDateTime(tsMs, timezone);
+  return dt.hour < cutoffHour ? addDaysKey(dt.dateKey, -1) : dt.dateKey;
+}
+
+// Separa el historial en mensajes del día conversacional actual (`current`) y anteriores (`previous`).
+// Los mensajes sin `ts` se conservan en `current` para mantener compatibilidad con historiales sin fecha.
+export function splitHistoryByConversationDay(history = [], nowMs = Date.now(), timezone = DEFAULT_TIMEZONE, cutoffHour = DAY_CUTOFF_HOUR) {
+  const todayConvKey = conversationDayKey(nowMs, timezone, cutoffHour);
+  const current = [];
+  const previous = [];
+  for (const m of history) {
+    if (!Number.isFinite(m.ts) || conversationDayKey(m.ts, timezone, cutoffHour) === todayConvKey) {
+      current.push(m);
+    } else {
+      previous.push(m);
+    }
+  }
+  return { current, previous, newDay: previous.length > 0 };
+}
+
+// Bloque pasivo con el cierre de la charla anterior (antes de las 05:00) para el system prompt:
+// permite recordar asuntos importantes abiertos (ej. dolor de panza) sin arrastrar el hilo trivial de ayer.
+export function previousDayContextBlock(previous = [], nowMs = Date.now(), timezone = DEFAULT_TIMEZONE, { maxMessages = 8, currentCount = 0 } = {}) {
+  if (!previous.length || currentCount > 6) return "";
+  const recent = previous.slice(-maxMessages);
+  const lines = recent.map((m) => {
+    const stamp = Number.isFinite(m.ts) ? `[${formatRelativeStamp(m.ts, nowMs, timezone)}] ` : "";
+    const who = m.role === "assistant" ? "Vos" : "Contacto";
+    const snippet = String(m.content || "")
+      .replace(/^\[Enviado:[^\]]*\]\s*/gim, "")
+      .replace(/^\[\d+\]\s*/gm, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 160);
+    return snippet ? `- ${stamp}${who}: ${snippet}` : "";
+  }).filter(Boolean);
+  if (!lines.length) return "";
+  return `\nContexto de la charla anterior (antes de las 05:00 — hilo YA CERRADO, solo referencia):\n${lines.join("\n")}\nEmpezó un día nuevo: NO sigas ni contestes temas triviales de ese hilo anterior. Mencioná algo de ahí ÚNICAMENTE si quedó algo importante abierto (ej. salud, dolor de panza, malestar, un problema o un evento de hoy) para preguntar naturalmente cómo siguió, o si la otra persona vuelve a sacar el tema ahora.\n`;
+}
+
+// Resume lo que YA se habló en el día conversacional actual para que el modelo no pregunte dos veces lo mismo hoy.
 export function todaySummaryBlock(history = [], nowMs = Date.now(), timezone = DEFAULT_TIMEZONE) {
   const timed = history.filter((m) => Number.isFinite(m.ts));
   if (!timed.length) return "";
   const today = localDateTime(nowMs, timezone);
-  const todaysMsgs = timed.filter((m) => localDateTime(m.ts, timezone).dateKey === today.dateKey);
+  const todayConvKey = conversationDayKey(nowMs, timezone);
+  const todaysMsgs = timed.filter((m) => conversationDayKey(m.ts, timezone) === todayConvKey);
   if (!todaysMsgs.length) return "";
   // Excluimos el último mensaje entrante (que es al que está por contestar ahora mismo).
   const lastIdx = todaysMsgs.at(-1) === history.at(-1) && todaysMsgs.at(-1)?.role === "user"

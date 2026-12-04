@@ -28,10 +28,29 @@ test("parsePersona y formatPersona hacen round-trip y conservan texto libre en e
   const formatted = formatPersona(parsed);
   assert.equal(formatted, input);
 
-  // Compatibilidad con fichas guardadas antes de separar "Personalidad y límites"
-  const legacy = parsePersona("- Personalidad y límites: Relajada, no paso dirección");
+  // Compatibilidad con fichas guardadas antes de separar "Personalidad y límites" o renombrar "Ocupación / estudio"
+  const legacy = parsePersona("- Ocupación / estudio: Estudio sistemas\n- Personalidad y límites: Relajada, no paso dirección");
+  assert.equal(legacy.occupation, "Estudio sistemas");
   assert.equal(legacy.personality, "Relajada, no paso dirección");
   assert.equal(legacy.extra, "");
+
+  // Campos de datos importantes de vida (trabajo/estudio, familia, salud, mudanzas, fechas, planes)
+  const lifeInput = [
+    "- Trabajo / estudio: Trabajo remoto y estudio diseño",
+    "- Familia: Vivo con mis viejos",
+    "- Salud: Alérgico al polen",
+    "- Mudanzas: Me mudé a Palermo hace 6 meses",
+    "- Fechas importantes: Cumplo el 15 de agosto",
+    "- Planes: Viajo a la costa en verano",
+  ].join("\n");
+  const lifeParsed = parsePersona(lifeInput);
+  assert.equal(lifeParsed.occupation, "Trabajo remoto y estudio diseño");
+  assert.equal(lifeParsed.family, "Vivo con mis viejos");
+  assert.equal(lifeParsed.health, "Alérgico al polen");
+  assert.equal(lifeParsed.moves, "Me mudé a Palermo hace 6 meses");
+  assert.equal(lifeParsed.dates, "Cumplo el 15 de agosto");
+  assert.equal(lifeParsed.plans, "Viajo a la costa en verano");
+  assert.equal(formatPersona(lifeParsed), lifeInput);
 });
 
 test("normalizeFacts limpia viñetas, deduplica, ignora NINGUNO y respeta el tope", () => {

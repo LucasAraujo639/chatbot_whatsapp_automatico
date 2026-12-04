@@ -11,4 +11,25 @@ test("formatIncoming numera solo si hay varios", () => {
   assert.equal(formatIncoming(["hola"]), "hola");
   assert.equal(formatIncoming(["a", "b"]), "[1] a\n[2] b");
 });
+test("separador tolera CRLF y espacios alrededor de ---", () => {
+  assert.deepEqual(parseReply("hola\r\n --- \r\n[2] todo bien", 2), [
+    { text: "hola", replyTo: null },
+    { text: "todo bien", replyTo: 2 },
+  ]);
+});
 test("plainText para historial no lleva marcadores", () => assert.equal(plainText(parseReply("[1] a\n---\nb", 1)), "a\n---\nb"));
+test("colapsa saltos de línea internos en una sola línea", () => {
+  assert.deepEqual(parseReply("hola todo bien?\nrecién llego\n\nvos qué hacés?", 0), [
+    { text: "hola todo bien? recién llego vos qué hacés?", replyTo: null },
+  ]);
+  assert.deepEqual(parseReply("[2] jaja sí\nre colgado\n---\ny vos?", 2), [
+    { text: "jaja sí re colgado", replyTo: 2 },
+    { text: "y vos?", replyTo: null },
+  ]);
+});
+test("separa citas [N] en líneas distintas aunque falte ---", () => {
+  assert.deepEqual(parseReply("[1] jaja mal\n[2] sí tipo 8 llego", 2), [
+    { text: "jaja mal", replyTo: 1 },
+    { text: "sí tipo 8 llego", replyTo: 2 },
+  ]);
+});

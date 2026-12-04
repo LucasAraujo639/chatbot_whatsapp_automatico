@@ -1,10 +1,16 @@
 import { useEffect, useState } from 'react'
 import { usePlatform } from '../platform'
+import ReplyStylePicker from '../components/ReplyStylePicker'
 
 const PERSONA_INPUTS = [
   ['location', 'Ciudad / barrio', 'Ej. Buenos Aires, Palermo'],
   ['age', 'Edad', 'Ej. 24 años'],
-  ['occupation', 'Ocupación / estudio', 'Ej. Trabajo remoto / estudio diseño'],
+  ['occupation', 'Trabajo / estudio', 'Ej. Trabajo remoto / estudio diseño en la UBA'],
+  ['family', 'Familia', 'Ej. Vivo con mis viejos y tengo un hermano menor'],
+  ['health', 'Salud', 'Ej. Todo bien / alérgico al polen / voy al kinesio'],
+  ['moves', 'Mudanzas', 'Ej. Me mudé hace 6 meses a Palermo'],
+  ['dates', 'Fechas importantes', 'Ej. Cumplo el 15 de agosto / rindo final el 20'],
+  ['plans', 'Planes', 'Ej. En verano viajo a la costa con amigos'],
   ['likes', 'Gustos y hobbies', 'Ej. Fútbol, hincha de Boca, mate, series'],
   ['dislikes', 'Qué no me gusta', 'Ej. No me gusta salir a boliches ni el calor'],
   ['routine', 'Rutina diaria', 'Ej. Me levanto tarde, entreno a la tarde, ceno temprano'],
@@ -13,7 +19,7 @@ const PERSONA_INPUTS = [
 ]
 const EMPTY_FIELDS = Object.fromEntries([...PERSONA_INPUTS.map(([k]) => [k, '']), ['extra', '']])
 
-export default function Training({ s, notify }) {
+export default function Training({ s, save, notify }) {
   const { api, key: platform } = usePlatform()
   const [text, setText] = useState('')
   const [people, setPeople] = useState([])
@@ -63,6 +69,10 @@ export default function Training({ s, notify }) {
   const p = s.profile
   return (
     <>
+      <ReplyStylePicker
+        value={s.config.replyStyle}
+        onChange={(replyStyle) => save({ replyStyle }, 'Estilo de escritura guardado')}
+      />
       <div className="card">
         {platform === 'instagram' ? (
           <>
@@ -112,7 +122,7 @@ export default function Training({ s, notify }) {
           <h2 style={{ margin: 0 }}>Datos sobre vos (ficha de personalidad)</h2>
           <button onClick={() => setRawMode((v) => !v)}>{rawMode ? 'Ver ficha guiada' : 'Editar texto libre'}</button>
         </div>
-        <p className="hint">El bot solo puede afirmar cosas que estén acá (ciudad, gustos, fútbol, rutina…). Si no está acá, no inventa.</p>
+        <p className="hint">El bot solo afirma datos importantes de tu vida que estén acá (trabajo, estudio, familia, salud, mudanzas, fechas, planes…). Si no está acá, no inventa.</p>
         {rawMode ? (
           <textarea style={{ minHeight: 160 }} value={about} onChange={(e) => setAbout(e.target.value)} />
         ) : (

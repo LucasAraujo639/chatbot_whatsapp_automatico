@@ -108,7 +108,7 @@ const EXTRACT_TEMPORAL_SYSTEM = `Sos un extractor de memoria y agenda para un ch
 }
 Reglas estrictas:
 - Basate SOLO en lo dicho explícitamente. No inventes ni supongas.
-- En "episodes" guardá cosas concretas dignas de recordar en los próximos días (qué comió si fue llamativo o con hora, adónde fue, qué le pasó ese día), con la fecha exacta en que ocurrió según los timestamps y lo que dijo (ej. si el 2026-12-03 dijo "ayer", la fecha es 2026-12-02). No guardes saludos vacíos ("dijo hola"). Omití "time" si no se sabe la hora.
+- En "episodes" guardá cosas concretas dignas de recordar en los próximos días (qué comió si fue llamativo o con hora, adónde fue, qué le pasó ese día, y especialmente estados de salud/ánimo o asuntos abiertos con los que terminó la charla, ej. "se fue a dormir con dolor de panza", "tenía fiebre", "estaba nerviosa por un examen"), con la fecha exacta en que ocurrió según los timestamps y lo que dijo (ej. si el 2026-12-03 dijo "ayer", la fecha es 2026-12-02). No guardes saludos vacíos ("dijo hola"). Omití "time" si no se sabe la hora.
 - En "ownerWeek" incluí solo hechos puntuales o cambios de rutina que YO afirmé sobre mi día/semana (especialmente si contradicen o amplían "Mis datos base").
 - En "upcomingEvents" incluí planes futuros del Contacto que tengan día y hora aproximada posterior al momento actual (ej. "mañana a las 4 de la tarde voy al super" -> eventAt del día siguiente "16:00", leadMinutes entre 30 y 60 para preguntarle un rato antes). Si el Contacto canceló un plan previo, devolvelo con "cancelled": true.
 - Conservá de las listas previas todo lo que siga vigente y sumá o actualizá lo nuevo.`;

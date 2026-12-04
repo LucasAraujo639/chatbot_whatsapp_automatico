@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { localTime, localDateTime, dayPart, timeBlock, wrongGreeting, fixGreetings, greetingFor, formatHistoryForModel, todaySummaryBlock } from "../src/time-context.js";
+import { localTime, localDateTime, dayPart, timeBlock, wrongGreeting, fixGreetings, greetingFor, formatHistoryForModel, todaySummaryBlock, conversationDayKey, splitHistoryByConversationDay, previousDayContextBlock } from "../src/time-context.js";
 import { respond, buildSystemPrompt } from "../src/responder.js";
 import { buildLexicon } from "../src/lexicon.js";
 
@@ -252,4 +252,73 @@ test("todaySummaryBlock resume lo hablado hoy para no repetir preguntas en el mi
   await respond(h, {}, d);
   assert.match(d.calls[0].system, /NO vuelvas a hacer preguntas que ya hiciste hoy/);
   assert.match(d.calls[0].system, /Nunca vuelvas a hacer en el mismo día una pregunta que ya hiciste hoy/);
+});
+
+test("conversationDayKey corta el día conversacional a las 05:00 AM y no a medianoche", () => {
+  // Buenos Aires es UTC-3:
+  const mon2330 = Date.UTC(2026, 0, 6, 2, 30); // lun 05/01 23:30 AR
+  const tue0130 = Date.UTC(2026, 0, 6, 4, 30); // mar 06/01 01:30 AR
+  const tue0459 = Date.UTC(2026, 0, 6, 7, 59); // mar 06/01 04:59 AR
+  const tue0500 = Date.UTC(2026, 0, 6, 8, 0);  // mar 06/01 05:00 AR
+  const tue1000 = Date.UTC(2026, 0, 6, 13, 0); // mar 06/01 10:00 AR
+
+  assert.equal(conversationDayKey(mon2330, TZ), "2026-01-05");
+  assert.equal(conversationDayKey(tue0130, TZ), "2026-01-05");
+  assert.equal(conversationDayKey(tue0459, TZ), "2026-01-05");
+  assert.equal(conversationDayKey(tue0500, TZ), "2026-01-06");
+  assert.equal(conversationDayKey(tue1000, TZ), "2026-01-06");
+});
+
+test("splitHistoryByConversationDay: de madrugada mantiene el hilo; después de las 05:00 inicia hilo nuevo", () => {
+  const mon2330 = Date.UTC(2026, 0, 6, 2, 30); // lun 23:30 AR
+  const tue0130 = Date.UTC(2026, 0, 6, 4, 30); // mar 01:30 AR
+  const tue0930 = Date.UTC(2026, 0, 6, 12, 30); // mar 09:30 AR
+
+  const lateNight = [
+    { role: "user", content: "me duele la panza", ts: mon2330 },
+    { role: "user", content: "sigo despierto", ts: tue0130 },
+  ];
+  const sameThread = splitHistoryByConversationDay(lateNight, tue0130 + 60_000, TZ);
+  assert.equal(sameThread.newDay, false);
+  assert.equal(sameThread.current.length, 2);
+  assert.equal(sameThread.previous.length, 0);
+
+  const nextMorning = [...lateNight, { role: "user", content: "buen día", ts: tue0930 }];
+  const split = splitHistoryByConversationDay(nextMorning, tue0930, TZ);
+  assert.equal(split.newDay, true);
+  assert.equal(split.previous.length, 2);
+  assert.deepEqual(split.current.map((m) => m.content), ["buen día"]);
+
+  // todaySummaryBlock tampoco mezcla mensajes de la 01:30 AM con el día nuevo a las 09:30 AM
+  assert.equal(todaySummaryBlock(nextMorning, tue0930, TZ), "");
+});
+
+test("respond tras las 05:00 AM manda solo turnos del día nuevo y deja ayer como referencia cerrada", async () => {
+  const mon2300 = Date.UTC(2026, 0, 6, 2, 0);   // lun 23:00 AR
+  const mon2302 = Date.UTC(2026, 0, 6, 2, 2);   // lun 23:02 AR
+  const tue0930 = Date.UTC(2026, 0, 6, 12, 30); // mar 09:30 AR
+
+  const h = [
+    { role: "user", content: "me duele mucho la panza, me voy a dormir", ts: mon2300 },
+    { role: "assistant", content: "uhh que mal, descansá", ts: mon2302 },
+    { role: "user", content: "buen día", ts: tue0930 },
+  ];
+
+  const lexicon = buildLexicon(["buen día", "buen día", "te sigue doliendo la", "te sigue doliendo la"]);
+  const d = makeDeps(["buen día, te sigue doliendo la panza?"], tue0930);
+  d.getConfig = () => ({ provider: {}, guard: { enabled: true, maxRetries: 1 }, timezone: TZ });
+  d.load = () => ({ about: "", profile: null, corpus: null, lexicon });
+
+  const r = await respond(h, {}, d);
+  assert.equal(r.blocked, null);
+  assert.equal(r.parts[0].text, "buen día, te sigue doliendo la panza?");
+  // Al modelo le llega SOLO el turno del día nuevo, no el hilo cerrado de ayer
+  assert.equal(d.calls[0].messages.length, 1);
+  assert.match(d.calls[0].messages[0].content, /buen día/);
+  // Y en el system prompt aparece ayer como referencia cerrada (para asuntos importantes como dolor de panza)
+  assert.match(d.calls[0].system, /Contexto de la charla anterior \(antes de las 05:00 — hilo YA CERRADO/);
+  assert.match(d.calls[0].system, /me duele mucho la panza/);
+
+  // Cuando la charla del día nuevo ya avanzó (>6 mensajes), no hace falta repetir el bloque de ayer
+  assert.equal(previousDayContextBlock(h.slice(0, 2), tue0930, TZ, { currentCount: 7 }), "");
 });

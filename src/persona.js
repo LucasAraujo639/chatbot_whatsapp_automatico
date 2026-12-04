@@ -4,7 +4,12 @@
 export const PERSONA_FIELDS = [
   { key: "location", label: "Ciudad / barrio" },
   { key: "age", label: "Edad" },
-  { key: "occupation", label: "Ocupación / estudio" },
+  { key: "occupation", label: "Trabajo / estudio" },
+  { key: "family", label: "Familia" },
+  { key: "health", label: "Salud" },
+  { key: "moves", label: "Mudanzas" },
+  { key: "dates", label: "Fechas importantes" },
+  { key: "plans", label: "Planes" },
   { key: "likes", label: "Gustos y hobbies" },
   { key: "dislikes", label: "Qué no me gusta" },
   { key: "routine", label: "Rutina diaria" },
@@ -14,6 +19,12 @@ export const PERSONA_FIELDS = [
 
 const LABEL_TO_KEY = new Map([
   ...PERSONA_FIELDS.map((f) => [f.label.toLowerCase(), f.key]),
+  ["ocupación / estudio", "occupation"],
+  ["ocupacion / estudio", "occupation"],
+  ["trabajo y estudio", "occupation"],
+  ["estudio", "occupation"],
+  ["trabajo", "occupation"],
+  ["fechas", "dates"],
   ["personalidad y límites", "personality"],
   ["personalidad y limites", "personality"],
   ["limites", "boundaries"],

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { respond, buildSystemPrompt } from "../src/responder.js";
+import { respond, buildSystemPrompt, pickLengthHint, normalizeReplyStyle } from "../src/responder.js";
 import { buildLexicon } from "../src/lexicon.js";
 
 const lexicon = buildLexicon(["hola amor", "hola amor", "buenas noches negrita", "buenas noches negrita", "que haces", "que haces"]);
@@ -65,6 +65,7 @@ test("saludo: no repite la respuesta que el bot ya usó", () => {
 
 test("el prompt pide la cantidad de mensajes elegida dentro del rango", () => {
   assert.match(buildSystemPrompt({ history, burstTarget: 3 }), /hasta 3 mensajes seguidos/);
+  assert.match(buildSystemPrompt({ history, burstTarget: 3, burstMin: 2 }), /2 a 3 mensajes cortos seguidos/);
   assert.match(buildSystemPrompt({ history, burstTarget: 1 }), /UN solo mensaje/);
 });
 
@@ -152,4 +153,49 @@ test("sin notas ni estilo propio el prompt no cambia", () => {
 test("en un grupo el prompt aclara que hay varias personas", () => {
   assert.match(buildSystemPrompt({ corpus, lexicon, history, group: true }), /GRUPO de WhatsApp/);
   assert.doesNotMatch(buildSystemPrompt({ corpus, lexicon, history }), /GRUPO de WhatsApp/);
+});
+
+test("la regla 3 distingue datos importantes de detalles cotidianos como qué comiste", () => {
+  const p = buildSystemPrompt({ history });
+  assert.match(p, /Sobre datos importantes de tu vida \(estudio, facultad, trabajo, familia, salud, mudanzas, fechas, planes\)/);
+  assert.match(p, /detalles cotidianos menores \(como qué comiste/);
+  assert.match(p, /en vez de esquivar con "comí algo"/);
+});
+
+test("el prompt pide variar el largo y escribir cada mensaje en una sola línea sin saltos", () => {
+  const shortHint = pickLengthHint(() => 0.1);
+  const midHint = pickLengthHint(() => 0.5);
+  const longHint = pickLengthHint(() => 0.9);
+  assert.notEqual(shortHint, midHint);
+  assert.notEqual(midHint, longHint);
+  const p = buildSystemPrompt({ history, lengthHint: shortHint });
+  assert.match(p, /variá el largo de tus respuestas/i);
+  assert.match(p, /UNA sola línea, sin saltos de línea/);
+  assert.match(p, /bien breve y al grano/);
+});
+
+test("replyStyle adapta el prompt entre informal, balanced y formal", async () => {
+  assert.equal(normalizeReplyStyle("desconocido"), "informal");
+  assert.match(buildSystemPrompt({ history, replyStyle: "informal" }), /CHAT INFORMAL/);
+  assert.match(buildSystemPrompt({ history, replyStyle: "balanced" }), /EQUILIBRADO/);
+  assert.match(buildSystemPrompt({ history, replyStyle: "formal" }), /FORMAL/);
+  let system = "";
+  const d = makeDeps(["Hola, todo bien."], { enabled: false });
+  d.getConfig = () => ({ provider: {}, guard: { enabled: false }, replyStyle: "formal" });
+  d.chat = async (_p, s) => { system = s; return "Hola, todo bien."; };
+  await respond(history, {}, d);
+  assert.match(system, /Estilo elegido: FORMAL/);
+});
+
+test("con varios mensajes entrantes pide analizar todo el bloque junto y citar solo cuando aclara", async () => {
+  let system = "";
+  const d = makeDeps(["holaa todo bien vos?"], { enabled: false });
+  d.getConfig = () => ({ provider: {}, guard: { enabled: false }, burst: { min: 1, max: 3 } });
+  d.random = () => 0; // sortea burst = 1: no obliga a responder 1-a-1 por cada mensaje entrante
+  d.chat = async (_p, s) => { system = s; return "holaa todo bien vos?"; };
+  const r = await respond([{ role: "user", content: "[1] hola\n[2] como estas" }], { incomingCount: 2 }, d);
+  assert.match(system, /Leé todo ese bloque junto como una sola idea/);
+  assert.match(system, /NO respondas mecánicamente mensaje por mensaje/);
+  assert.match(system, /UN solo mensaje/);
+  assert.deepEqual(r.parts, [{ text: "holaa todo bien vos?", replyTo: null }]);
 });

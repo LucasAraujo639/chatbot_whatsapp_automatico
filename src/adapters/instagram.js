@@ -221,14 +221,26 @@ export function createInstagramAdapter({
         await wait(Math.min(left, TYPING_REFRESH_MS));
       }
     },
-    // `quoted` no se usa: Instagram contesta en el hilo sin citar.
-    async send(igsid, text) {
+    // Si viene `quoted` (mid de un mensaje del hilo), se cita con `reply_to`. Si Meta lo rechaza
+    // (mensaje borrado, vencido o no citable), se reintenta una vez en el hilo sin citar para no perder el envío.
+    async send(igsid, text, { quoted } = {}) {
       requireOpen();
       if (lastIncomingAt.has(igsid) && !insideWindow(igsid)) throw new OutsideWindowError();
       const pending = { to: String(igsid), text, at: now() };
       pendingEchoes.push(pending); // antes de enviar: el eco puede llegar antes que la respuesta de la API
+      const baseBody = { recipient: { id: igsid }, message: { text } };
       try {
-        const r = await graph(messagesPath(), { method: "POST", body: { recipient: { id: igsid }, message: { text } } });
+        let r;
+        if (quoted) {
+          try {
+            r = await graph(messagesPath(), { method: "POST", body: { ...baseBody, reply_to: { mid: String(quoted) } } });
+          } catch (e) {
+            log("info", `Instagram no aceptó citar el mensaje (${e.message}); reintento sin cita.`);
+            r = await graph(messagesPath(), { method: "POST", body: baseBody });
+          }
+        } else {
+          r = await graph(messagesPath(), { method: "POST", body: baseBody });
+        }
         if (r.message_id) sentIds.add(r.message_id);
       } catch (e) {
         const i = pendingEchoes.indexOf(pending);
