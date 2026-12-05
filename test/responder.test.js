@@ -199,3 +199,46 @@ test("con varios mensajes entrantes pide analizar todo el bloque junto y citar s
   assert.match(system, /UN solo mensaje/);
   assert.deepEqual(r.parts, [{ text: "holaa todo bien vos?", replyTo: null }]);
 });
+
+test("el prompt incluye reglas anti-IA y limpia rastros de formato al responder", async () => {
+  const p = buildSystemPrompt({ history, replyStyle: "informal" });
+  assert.match(p, /Soná 100% humano/);
+  assert.match(p, /No repitas como loro/);
+  assert.match(p, /NO le creas ciegamente/);
+  const d = makeDeps(['"**jaja** sí — re bien."'], { enabled: false });
+  d.getConfig = () => ({ provider: {}, guard: { enabled: false }, replyStyle: "informal" });
+  const r = await respond(history, {}, d);
+  assert.deepEqual(r.parts, [{ text: "jaja sí, re bien", replyTo: null }]);
+});
+
+test("si el modelo decide no responder con [NO_REPLY], devuelve skipped=true sin bloquear", async () => {
+  const d = makeDeps(["[NO_REPLY]"], { enabled: true, maxRetries: 2 });
+  const r = await respond(history, {}, d);
+  assert.equal(r.skipped, true);
+  assert.equal(r.blocked, null);
+  assert.deepEqual(r.parts, []);
+});
+
+test("en chat informal los turnos súper cortos piden 1 a 4 palabras y 1 sola burbuja", async () => {
+  let system = "";
+  const d = makeDeps(["de una"], { enabled: false });
+  d.getConfig = () => ({ provider: {}, guard: { enabled: false }, burst: { min: 1, max: 3 }, replyStyle: "informal" });
+  const rolls = [0.9, 0.1]; // burst habría sido 3, pero lengthRoll=0.1 (súper corto) lo baja a 1
+  d.random = () => rolls.shift() ?? 0.5;
+  d.chat = async (_p, s) => { system = s; return "de una"; };
+  const r = await respond(history, {}, d);
+  assert.match(system, /SÚPER CORTO \(1 a 4 palabras/);
+  assert.match(system, /Respondé con UN solo mensaje/);
+  assert.deepEqual(r.parts, [{ text: "de una", replyTo: null }]);
+});
+
+test("detecta [IGNORE_USER], limpia la etiqueta del mensaje y devuelve ignoreUser=true", async () => {
+  const p = buildSystemPrompt({ history });
+  assert.match(p, /PERSONALIDAD, LÍMITES Y MANEJO DE TROLLS/);
+  assert.match(p, /\[IGNORE_USER\]/);
+  const d = makeDeps(["Listo, no tengo tiempo para boludeos. Chau [IGNORE_USER]"], { enabled: false });
+  const r = await respond(history, {}, d);
+  assert.equal(r.ignoreUser, true);
+  assert.equal(r.blocked, null);
+  assert.deepEqual(r.parts, [{ text: "Listo, no tengo tiempo para boludeos. Chau", replyTo: null }]);
+});

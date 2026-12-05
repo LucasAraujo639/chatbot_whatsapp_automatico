@@ -12,6 +12,7 @@ import { createDocHistoryStore } from "./adapters/history-docs.js";
 import { createStyleRegistry } from "./adapters/style-docs.js";
 import { createGreeterStore } from "./adapters/greeter-docs.js";
 import { createEventStoreDocs } from "./adapters/events-docs.js";
+import { createEmotionStoreDocs } from "./adapters/emotions-docs.js";
 
 /**
  * @param {object} opts
@@ -38,10 +39,12 @@ export function createChannelCore({
   const greeterStore = createGreeterStore(docs, `${ns}:greeter`);
   const history = createDocHistoryStore(docs, `${ns}:history`);
   const eventsStore = createEventStoreDocs(docs, `${ns}:events`);
+  const emotionsStore = createEmotionStoreDocs(docs, `${ns}:emotions`);
 
   const loadForResponder = (contactId, dateKey) => ({
     ...styles.load(contactId, dateKey),
     pendingEvents: contactId ? eventsStore.get(contactId) : [],
+    emotionState: contactId ? emotionsStore.get(contactId, (clock.now ?? Date.now)()) : null,
   });
 
   const responderDeps = {
@@ -91,6 +94,7 @@ export function createChannelCore({
       updateConfig,
       history,
       eventsStore,
+      emotionsStore,
       messenger,
       respond: reply,
       log,
@@ -119,6 +123,7 @@ export function createChannelCore({
     greeterStore,
     history,
     eventsStore,
+    emotionsStore,
     reply,
     greet,
     draft,

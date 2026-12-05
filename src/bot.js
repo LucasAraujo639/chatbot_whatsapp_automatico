@@ -33,7 +33,7 @@ export function createWhatsAppBot({ docs, config, chat = defaultChat }) {
 
   // Núcleo común aislado bajo el namespace `wa` (sin cruzar estado ni procesos con Instagram ni otras redes).
   const core = createChannelCore({ ns: "wa", docs, getConfig, updateConfig, chat, log });
-  const { allowlist, styles, styleFiles, greeterStore, eventsStore, reply, greet, draft } = core;
+  const { allowlist, styles, styleFiles, greeterStore, eventsStore, emotionsStore, reply, greet, draft } = core;
 
   const whatsapp = createWhatsAppAdapter({
     log,
@@ -74,7 +74,7 @@ export function createWhatsAppBot({ docs, config, chat = defaultChat }) {
   });
 
   return {
-    events, state, allowlist, styles, styleFiles, greeterStore, eventsStore, reply, greet,
+    events, state, allowlist, styles, styleFiles, greeterStore, eventsStore, emotionsStore, reply, greet,
     unknownInbox: unknown,
     start: () => whatsapp.start(),
     stop: () => { core.stopCore(); whatsapp.stop(); },

@@ -57,7 +57,7 @@ export function createInstagramRouter({ ig, onChange = () => {} }) {
     return { ok: true };
   }));
 
-  router.use(createTemporalRouter({ styles: ig.styles, eventsStore: ig.eventsStore, getConfig: ig.igConfig, onChange: changed }));
+  router.use(createTemporalRouter({ styles: ig.styles, eventsStore: ig.eventsStore, emotionsStore: ig.emotionsStore, getConfig: ig.igConfig, onChange: changed }));
   router.use("/simulate", createSimulateRouter({ getConfig: ig.igConfig, respond: ig.reply }));
   router.use("/vocabulary", createVocabularyRouter({ allowlist: ig.allowlist, onChange: changed }));
   router.use("/unknown", createUnknownRouter({

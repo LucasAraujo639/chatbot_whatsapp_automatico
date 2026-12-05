@@ -98,11 +98,25 @@ export function parseLocalDateTime(value, timezone = DEFAULT_TIMEZONE) {
   return guess;
 }
 
-// Etiqueta legible relativa a `nowMs` (ej. "Hoy 10:05", "Ayer jue 03/12/2026 18:20", "mié 02/12/2026 10:00").
+// Tiempo transcurrido legible para que el modelo no tenga que restar horas mentalmente (solo entre 15 min y < 24 h).
+export function formatElapsed(elapsedMs) {
+  if (!Number.isFinite(elapsedMs) || elapsedMs < 15 * 60_000 || elapsedMs >= 24 * 60 * 60_000) return "";
+  const totalMin = Math.round(elapsedMs / 60_000);
+  if (totalMin < 60) return `hace ${totalMin} min`;
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h < 3 && m >= 15) return `hace ${h} h ${m} min`;
+  return `hace ${Math.round(totalMin / 60)} h`;
+}
+
+// Etiqueta legible relativa a `nowMs` (ej. "Hoy 10:05", "Hoy 18:00, hace 5 h", "Ayer jue 03/12/2026 18:20").
 export function formatRelativeStamp(tsMs, nowMs, timezone = DEFAULT_TIMEZONE) {
   const dt = localDateTime(tsMs, timezone);
   const today = localDateTime(nowMs, timezone);
-  if (dt.dateKey === today.dateKey) return `Hoy ${dt.timeLabel}`;
+  if (dt.dateKey === today.dateKey) {
+    const elapsed = formatElapsed(nowMs - tsMs);
+    return elapsed ? `Hoy ${dt.timeLabel}, ${elapsed}` : `Hoy ${dt.timeLabel}`;
+  }
   if (dt.dateKey === addDaysKey(today.dateKey, -1)) return `Ayer ${dt.shortDay} ${dt.dateLabel} ${dt.timeLabel}`;
   return `${dt.shortDay} ${dt.dateLabel} ${dt.timeLabel}`;
 }
@@ -189,11 +203,12 @@ export function todaySummaryBlock(history = [], nowMs = Date.now(), timezone = D
   if (!priorToday.length) return "";
   const lines = priorToday.map((m) => {
     const { timeLabel } = localDateTime(m.ts, timezone);
+    const elapsed = formatElapsed(nowMs - m.ts);
     const who = m.role === "assistant" ? "Vos" : "Contacto";
     const snippet = String(m.content || "").replace(/^\[\d+\]\s*/gm, "").replace(/\s+/g, " ").trim().slice(0, 140);
-    return `- [${timeLabel}] ${who}: ${snippet}`;
+    return `- [${elapsed ? `${timeLabel}, ${elapsed}` : timeLabel}] ${who}: ${snippet}`;
   });
-  return `\nLo que ya hablaron HOY (${today.dayName} ${today.dateLabel}) antes de este mensaje — NO vuelvas a hacer preguntas que ya hiciste hoy ni repitas lo mismo:\n${lines.join("\n")}\n`;
+  return `\nLo que ya hablaron HOY (${today.dayName} ${today.dateLabel}) antes de este mensaje — NO vuelvas a hacer preguntas que ya hiciste hoy ni repitas lo mismo; prestá atención a cuánto tiempo pasó ("hace X h") y no asumas que actividades de hace horas siguen pasando ahora:\n${lines.join("\n")}\n`;
 }
 
 // Bloque para el system prompt.
@@ -201,7 +216,10 @@ export function timeBlock(nowMs, timezone) {
   const { hour, minute, weekday, dateLabel } = localDateTime(nowMs, timezone);
   const part = dayPart(hour);
   const sleeping = part === "madrugada" ? " Es de madrugada: no digas que salís, vas a la facultad o al trabajo, ni nada que no se haga a esa hora." : "";
-  return `Ahora son las ${pad(hour)}:${pad(minute)} (${part}) del ${DAY_NAMES[weekday]} ${dateLabel}. Saludá y hablá acorde a esta hora y fecha: no digas "buen día" si no es de mañana ni "buenas noches" si no es de noche, y no menciones actividades que no corresponden a esta hora.${sleeping}`;
+  const normalAwake = hour >= 20 || hour === 0
+    ? ' Antes de la 01:00 es horario normal para estar despierto: NO preguntes "¿todavía despierto?" ni "¿qué hacés despierto a esta hora?".'
+    : "";
+  return `Ahora son las ${pad(hour)}:${pad(minute)} (${part}) del ${DAY_NAMES[weekday]} ${dateLabel}. Saludá y hablá acorde a esta hora y fecha: no digas "buen día" si no es de mañana ni "buenas noches" si no es de noche, y no menciones actividades que no corresponden a esta hora.${sleeping}${normalAwake}`;
 }
 
 // Devuelve el saludo que no corresponde a la hora (ej. "buenas noches" a las 12), o null si está bien.

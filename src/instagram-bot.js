@@ -36,7 +36,7 @@ export function createInstagramBot({ docs, config, chat = defaultChat }) {
 
   // Mismo núcleo común que WhatsApp, pero 100% aislado bajo `ig:*` (sin cruzar procesos ni datos).
   const core = createChannelCore({ ns: "ig", docs, getConfig: igConfig, updateConfig: igUpdate, chat, log });
-  const { allowlist, styles, styleFiles, greeterStore, history, eventsStore, reply, greet, draft } = core;
+  const { allowlist, styles, styleFiles, greeterStore, history, eventsStore, emotionsStore, reply, greet, draft } = core;
 
   const recordHistory = (contactId, entries) => {
     const h = history.get(contactId);
@@ -126,7 +126,7 @@ export function createInstagramBot({ docs, config, chat = defaultChat }) {
   }
 
   return {
-    events, state, igConfig, igUpdate, allowlist, styles, styleFiles, greeterStore, eventsStore, reply, greet,
+    events, state, igConfig, igUpdate, allowlist, styles, styleFiles, greeterStore, eventsStore, emotionsStore, reply, greet,
     unknownInbox: unknown, deliveries,
     /** Hay algo para conectar (token cargado). */
     isConfigured: () => !!igConfig().accessToken,

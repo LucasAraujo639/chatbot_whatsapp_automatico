@@ -48,9 +48,21 @@ export default function Panel({ s, save, notify, applyConfig }) {
           </button>
         </div>
         {c.contacts.filter((x) => x.paused).map((x) => (
-          <div className="big" key={x.number}>
-            <div><h2>{x.name || x.number} está en pausa</h2><p className="hint" style={{ margin: 0 }}>Se pausó por un tema sensible. Respondé vos y reactivalo cuando quieras.</p></div>
-            <button className="primary" onClick={() => api(`/contacts/${x.number}/paused`, 'POST', { paused: false }).then((cfg) => { applyConfig(cfg); notify('Reactivado') })}>Reactivar</button>
+          <div className={'big' + (x.ignored ? ' live' : '')} key={x.number}>
+            <div>
+              <h2>
+                {x.name || (x.username ? '@' + x.username : x.number)}{' '}
+                {x.ignored ? <span className="tag" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}>Ignorado · [IGNORE_USER]</span> : 'está en pausa'}
+              </h2>
+              <p className="hint" style={{ margin: 0 }}>
+                {x.ignored
+                  ? 'El bot cortó la charla por boludeo o falta de respeto. Revisá el chat y elegí si querés volver a hablarle.'
+                  : 'Se pausó por un tema sensible. Respondé vos y reactivalo cuando quieras.'}
+              </p>
+            </div>
+            <button className="primary" onClick={() => api(`/contacts/${x.number}/paused`, 'POST', { paused: false }).then((cfg) => { applyConfig(cfg); notify('Reactivado') })}>
+              {x.ignored ? 'Volver a habilitar' : 'Reactivar'}
+            </button>
           </div>
         ))}
       </div>

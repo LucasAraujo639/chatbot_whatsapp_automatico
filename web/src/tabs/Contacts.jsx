@@ -58,14 +58,22 @@ export default function Contacts({ s, save, notify }) {
       {checks[typed] && typed && <p className={'hint check ' + checks[typed].cls}>{checks[typed].text}</p>}
       {contacts.length === 0 && <p className="hint">No hay contactos todavía.</p>}
       {contacts.map((c) => (
-        <div className="big" key={c.number}>
+        <div className={'big' + (c.ignored ? ' live' : '')} key={c.number}>
           <div>
-            <h2>{c.name || c.number}</h2>
-            <p className="hint" style={{ margin: 0 }}>{c.number}{c.paused ? ' · en pausa' : ''}</p>
+            <h2>
+              {c.name || c.number}
+              {c.ignored && <span className="tag" style={{ marginLeft: 8, color: 'var(--danger)', borderColor: 'var(--danger)' }}>Ignorado · [IGNORE_USER]</span>}
+            </h2>
+            <p className="hint" style={{ margin: 0 }}>{c.number}{c.ignored ? ' · cortó la charla por boludeo/falta de respeto' : c.paused ? ' · en pausa' : ''}</p>
             {checks[c.number] && <p className={'hint check ' + checks[c.number].cls} style={{ margin: '4px 0 0' }}>{checks[c.number].text}</p>}
             <ContactStyle number={c.number} style={s.contactStyles?.[c.number]} notify={notify} />
           </div>
           <div className="row" style={{ margin: 0 }}>
+            {c.paused && (
+              <button className="primary" onClick={() => set(contacts.map((x) => (x.number === c.number ? { ...x, paused: false, ignored: false } : x)))}>
+                {c.ignored ? 'Volver a habilitar' : 'Reactivar'}
+              </button>
+            )}
             <button onClick={() => verify(c.number)} disabled={!connected || checking === c.number} title={connected ? '' : 'Conectá WhatsApp primero'}>Verificar</button>
             <label className="switch" title="Activar / desactivar">
               <input type="checkbox" checked={c.enabled} onChange={(e) => set(contacts.map((x) => (x.number === c.number ? { ...x, enabled: e.target.checked } : x)))} /><span />

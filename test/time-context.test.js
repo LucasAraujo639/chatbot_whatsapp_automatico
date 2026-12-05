@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { localTime, localDateTime, dayPart, timeBlock, wrongGreeting, fixGreetings, greetingFor, formatHistoryForModel, todaySummaryBlock, conversationDayKey, splitHistoryByConversationDay, previousDayContextBlock } from "../src/time-context.js";
+import { localTime, localDateTime, dayPart, timeBlock, wrongGreeting, fixGreetings, greetingFor, formatHistoryForModel, todaySummaryBlock, conversationDayKey, splitHistoryByConversationDay, previousDayContextBlock, formatElapsed } from "../src/time-context.js";
 import { respond, buildSystemPrompt } from "../src/responder.js";
 import { buildLexicon } from "../src/lexicon.js";
 
@@ -225,7 +225,7 @@ test("formatHistoryForModel anota cambios de día/hora en user, deja limpio assi
   // assistant nunca lleva prefijo horario ni campos extra (`ts`, `manual`)
   assert.deepEqual(formatted[1], { role: "assistant", content: "qué rico a esta hora jaja" });
   assert.equal(formatted[2].content, "[Enviado: Ayer jue 03/12/2026 18:30]\nmañana voy al super");
-  assert.equal(formatted[3].content, "[Enviado: Hoy 09:15]\nbuen día");
+  assert.equal(formatted[3].content, "[Enviado: Hoy 09:15, hace 50 min]\nbuen día");
   assert.equal(formatted[4].content, "cómo estás?"); // solo 5 min después: no ensucia cada línea
   assert.deepEqual(formatted[5], { role: "user", content: "sin fecha" });
 });
@@ -244,7 +244,7 @@ test("todaySummaryBlock resume lo hablado hoy para no repetir preguntas en el mi
   ];
   const summary = todaySummaryBlock(h, fri13, TZ);
   assert.match(summary, /Lo que ya hablaron HOY \(viernes 04\/12\/2026\)/);
-  assert.match(summary, /\[09:02\] Vos: hola amor qué hacés hoy\?/);
+  assert.match(summary, /\[09:02, hace 4 h\] Vos: hola amor qué hacés hoy\?/);
   assert.doesNotMatch(summary, /milanesas/); // fue el miércoles, no hoy
   assert.doesNotMatch(summary, /acá almorzando/); // es el mensaje entrante actual
 
@@ -321,4 +321,36 @@ test("respond tras las 05:00 AM manda solo turnos del día nuevo y deja ayer com
 
   // Cuando la charla del día nuevo ya avanzó (>6 mensajes), no hace falta repetir el bloque de ayer
   assert.equal(previousDayContextBlock(h.slice(0, 2), tue0930, TZ, { currentCount: 7 }), "");
+});
+
+test("timeBlock aclara que antes de la 01:00 AM es normal estar despierto y desde la 01:00 AM ya no", () => {
+  const h23 = Date.UTC(2026, 11, 5, 2, 0);   // 23:00 AR
+  const h0030 = Date.UTC(2026, 11, 5, 3, 30); // 00:30 AR
+  const h0130 = Date.UTC(2026, 11, 5, 4, 30); // 01:30 AR
+  assert.match(timeBlock(h23, TZ), /Antes de la 01:00 es horario normal para estar despierto/);
+  assert.match(timeBlock(h0030, TZ), /Antes de la 01:00 es horario normal para estar despierto/);
+  assert.doesNotMatch(timeBlock(h0130, TZ), /Antes de la 01:00 es horario normal para estar despierto/);
+});
+
+test("formatElapsed y el historial muestran explícitamente cuánto tiempo pasó para actividades previas", async () => {
+  assert.equal(formatElapsed(5 * 60_000), "");
+  assert.equal(formatElapsed(25 * 60_000), "hace 25 min");
+  assert.equal(formatElapsed(90 * 60_000), "hace 1 h 30 min");
+  assert.equal(formatElapsed(5 * 60 * 60_000), "hace 5 h");
+  assert.equal(formatElapsed(26 * 60 * 60_000), "");
+
+  const h18 = Date.UTC(2026, 11, 4, 21, 0); // 18:00 AR
+  const h23 = Date.UTC(2026, 11, 5, 2, 0);  // 23:00 AR (5 h después)
+  const h = [
+    { role: "user", content: "me voy al gimnasio", ts: h18 },
+    { role: "user", content: "hola", ts: h23 },
+  ];
+  const formatted = formatHistoryForModel(h, h23, TZ);
+  assert.equal(formatted[0].content, "[Enviado: Hoy 18:00, hace 5 h]\nme voy al gimnasio");
+  assert.equal(formatted[1].content, "[Enviado: Hoy 23:00]\nhola");
+  const summary = todaySummaryBlock(h, h23, TZ);
+  assert.match(summary, /\[18:00, hace 5 h\] Contacto: me voy al gimnasio/);
+  const d = makeDeps(["holaa todo bien?"], h23);
+  await respond(h, {}, d);
+  assert.match(d.calls[0].system, /asumí que ya terminó y hablalo en pasado/);
 });

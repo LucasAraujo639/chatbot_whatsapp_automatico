@@ -124,7 +124,7 @@ export function createPanelRouter(tenant) {
     catch (e) { res.status(400).json({ error: e.message }); }
   });
 
-  router.use(createTemporalRouter({ styles: wa.styles, eventsStore: wa.eventsStore, getConfig, onChange: emit }));
+  router.use(createTemporalRouter({ styles: wa.styles, eventsStore: wa.eventsStore, emotionsStore: wa.emotionsStore, getConfig, onChange: emit }));
   router.use("/simulate", createSimulateRouter({ getConfig, respond: wa.reply }));
   router.use("/contacts", createContactsRouter({ verifyNumber: wa.verifyNumber }));
   router.use("/vocabulary", createVocabularyRouter({ allowlist: wa.allowlist, onChange: emit }));

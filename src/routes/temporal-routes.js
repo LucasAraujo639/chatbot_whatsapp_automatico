@@ -3,7 +3,7 @@
 import { Router } from "express";
 import { DEFAULT_TIMEZONE, localDateTime } from "../time-context.js";
 
-export function createTemporalRouter({ styles, eventsStore, getConfig, onChange = () => {} }) {
+export function createTemporalRouter({ styles, eventsStore, emotionsStore, getConfig, onChange = () => {} }) {
   const router = Router();
   const handle = (fn) => (req, res) => {
     try { res.json(fn(req)); } catch (e) { res.status(400).json({ error: e.message }); }
@@ -47,6 +47,21 @@ export function createTemporalRouter({ styles, eventsStore, getConfig, onChange 
     const events = eventsStore ? eventsStore.clear(req.params.id) : [];
     onChange();
     return { events };
+  }));
+
+  // Estado emocional (6 indicadores 0–100) persistido por contacto
+  router.get("/contacts/:id/emotions", handle((req) => ({
+    state: emotionsStore ? emotionsStore.get(req.params.id) : null,
+  })));
+  router.put("/contacts/:id/emotions", handle((req) => {
+    const state = emotionsStore ? emotionsStore.patch(req.params.id, req.body?.state ?? req.body ?? {}) : null;
+    onChange();
+    return { state };
+  }));
+  router.delete("/contacts/:id/emotions", handle((req) => {
+    const state = emotionsStore ? emotionsStore.reset(req.params.id) : null;
+    onChange();
+    return { state };
   }));
 
   return router;

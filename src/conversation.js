@@ -5,9 +5,11 @@ import { formatIncoming, plainText } from "./reply-parser.js";
 import { createFollowUpScheduler } from "./followup.js";
 import { createEventScheduler } from "./event-scheduler.js";
 import { createMessageBuffer } from "./message-buffer.js";
-import { typingDelayMs } from "./pacing.js";
+import { typingDelayMs, betweenBubblesMs } from "./pacing.js";
 import { findContact as findContactByPhone } from "./phone.js";
 import { findSensitiveTopic } from "./topics.js";
+import { isEmojiOnly, isGoodnight, isTrivialAck } from "./intents.js";
+import { updateEmotionState } from "./emotional-state.js";
 import { CONTEXT_MESSAGES } from "./responder.js";
 
 const STORED_MESSAGES = 60; // mensajes de historial que se persisten por contacto
@@ -49,6 +51,7 @@ export function createConversationService({
   updateConfig,
   history,           // HistoryStore
   eventsStore = null,// EventStore opcional (<ns>:events): agenda proactiva por contacto
+  emotionsStore = null, // EmotionStore opcional (<ns>:emotions): máquina de estados emocionales por contacto
   messenger,         // Messenger
   respond,           // async (history, { contact, ...opts }) => { parts, blocked }
   log = () => {},    // (kind, text, contact?, words?)
@@ -118,13 +121,23 @@ export function createConversationService({
   }) : null;
   eventScheduler?.hydrate();
 
-  function setContactPaused(number, paused) {
-    const contacts = getConfig().contacts.map((c) => (c.number === number ? { ...c, paused } : c));
+  function setContactPaused(number, paused, { ignored } = {}) {
+    const contacts = getConfig().contacts.map((c) => {
+      if (c.number !== number) return c;
+      if (!paused) return { ...c, paused: false, ignored: false };
+      return ignored ? { ...c, paused: true, ignored: true, ignoredAt: now() } : { ...c, paused: true };
+    });
     updateConfig({ contacts });
     if (paused) {
       followUps.cancel(number);
       eventScheduler?.cancelContact(number);
     } else {
+      if (emotionsStore) {
+        const cur = emotionsStore.get(number, now());
+        if (cur.anger > 25 || cur.energy < 60) {
+          emotionsStore.patch(number, { anger: Math.min(cur.anger, 25), energy: Math.max(cur.energy, 60) }, now());
+        }
+      }
       eventScheduler?.syncContact(number);
     }
     onChange();
@@ -138,11 +151,16 @@ export function createConversationService({
     history.save();
   }
 
+  const sleep = (ms) => (ms > 0 ? new Promise((r) => (clock.setTimer ?? setTimeout)(r, ms)) : Promise.resolve());
+
   // Envía los mensajes uno tras otro con ritmo humano; `quotable[n-1]` es el mensaje del contacto que se cita con replyTo = n.
   async function sendParts(number, address, parts, quotable = []) {
-    for (const { text, replyTo } of parts) {
+    const rng = clock.random ?? Math.random;
+    for (let i = 0; i < parts.length; i++) {
+      const { text, replyTo } = parts[i];
       if (getConfig().dryRun) { log("dry", replyTo ? `↩ ${replyTo}: ${text}` : text, number); continue; }
-      await messenger.showTyping(address, typingDelayMs(getConfig().typing));
+      if (i > 0) await sleep(betweenBubblesMs(getConfig().typing, rng));
+      await messenger.showTyping(address, typingDelayMs(getConfig().typing, rng, text));
       const quoted = replyTo ? quotable[replyTo - 1] : undefined;
       await messenger.send(address, text, { quoted });
       log("out", replyTo ? `↩ ${replyTo}: ${text}` : text, number);
@@ -164,15 +182,56 @@ export function createConversationService({
     const texts = msgs.map((x) => x.text);
     const joined = texts.join("\n");
     const h = history.get(number);
+    const prevMsg = h.at(-1);
     h.push({ role: "user", content: formatIncoming(texts), ts: now() });
     const topic = findSensitiveTopic(joined, cfg.sensitiveTopics);
     if (topic) return pauseForTopic(number, contact, topic, joined, cfg);
-    const { parts, blocked } = await respond(h.slice(-CONTEXT_MESSAGES), { incomingCount: msgs.length, contact: number });
+    if (isGoodnight(joined)) {
+      history.set(number, h.slice(-STORED_MESSAGES));
+      history.save();
+      followUps.cancel(number);
+      log("info", "Buenas noches recibido: dejo de responder.", number);
+      return;
+    }
+    // Si el bot ya había contestado (sin dejar una pregunta abierta) y llega solo un cierre/risa/ok mínimo, no responde.
+    const botAskedQuestion = prevMsg?.role === "assistant" && /\?\s*$/.test(String(prevMsg.content ?? ""));
+    if (prevMsg?.role === "assistant" && !botAskedQuestion && isTrivialAck(joined)) {
+      history.set(number, h.slice(-STORED_MESSAGES));
+      history.save();
+      followUps.cancel(number);
+      log("info", `Mensaje irrelevante ("${joined}"): ignorado sin responder.`, number);
+      return;
+    }
+    if (emotionsStore) {
+      const prevEmotion = emotionsStore.get(number, now());
+      const nextEmotion = updateEmotionState(prevEmotion, joined, { nowMs: now(), msgCount: msgs.length });
+      emotionsStore.set(number, nextEmotion);
+    }
+    const { parts, blocked, skipped, ignoreUser } = await respond(h.slice(-CONTEXT_MESSAGES), { incomingCount: msgs.length, contact: number });
     if (blocked) return log("alert", `Respuesta bloqueada: usó palabras que no usás (${blocked.join(", ")}). Contestá vos.`, number, blocked);
-    if (!parts.length) return log("error", "El modelo no devolvió texto", number);
-    recordReply(number, parts);
-
-    await sendParts(number, address, parts, msgs.map((x) => x.ref));
+    if (skipped) {
+      history.set(number, h.slice(-STORED_MESSAGES));
+      history.save();
+      followUps.cancel(number);
+      log("info", "Mensaje irrelevante: el bot decidió no responder.", number);
+      return;
+    }
+    if (!parts.length && !ignoreUser) return log("error", "El modelo no devolvió texto", number);
+    if (parts.length) {
+      recordReply(number, parts);
+      await sendParts(number, address, parts, msgs.map((x) => x.ref));
+    }
+    if (ignoreUser) {
+      if (emotionsStore) {
+        const cur = emotionsStore.get(number, now());
+        emotionsStore.patch(number, { anger: Math.max(cur.anger, 90) }, now());
+      }
+      setContactPaused(number, true, { ignored: true });
+      history.save();
+      log("alert", "Corte de rostro ([IGNORE_USER]): contacto marcado como ignorado y pausado. Evaluá en Panel/Contactos si querés seguir hablando.", number);
+      if (cfg.ownerNumber) await messenger.notifyOwner(cfg.ownerNumber, `🚫 Corté la charla con ${contact.name || number} por boludeo/falta de respeto ([IGNORE_USER]). Quedó pausado para que evalúes si seguir hablando.`);
+      return;
+    }
     eventScheduler?.markDeferredSeen(number);
     onReplySent(number, history.get(number));
     followUps.arm(number); // si el contacto no contesta, el scheduler decide si insistir
@@ -230,6 +289,10 @@ export function createConversationService({
   function onIncomingMessage({ text, ref, address }, contact) {
     followUps.cancel(contact.number); // el contacto escribió: no hace falta insistir
     if (!contact.enabled) return;
+    if (isEmojiOnly(text)) {
+      log("in", `${text} (ignorado: solo emojis)`, contact.number);
+      return;
+    }
     messageBuffer.add(contact.number, { text, ref }, address);
     addresses.set(contact.number, address);
     log("in", text, contact.number);

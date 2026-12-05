@@ -1,24 +1,55 @@
 import { useState } from 'react'
 import { usePlatform } from '../platform'
 
-// Estilo del bot para un contacto: propio (entrenado con su chat) o el general, notas manuales y memoria automática.
+const EMOTIONS = [
+  ['openness', 'Apertura / Confianza'],
+  ['anger', 'Enojo / Fastidio'],
+  ['humor', 'Humor / Complicidad'],
+  ['affection', 'Afecto / Romántico'],
+  ['interest', 'Interés / Curiosidad'],
+  ['energy', 'Energía / Batería social'],
+]
+
+// Estilo del bot para un contacto: propio (entrenado con su chat) o el general, notas manuales, memoria y estado emocional.
 export default function ContactStyle({ number, style, notify }) {
   const { api } = usePlatform()
   const [open, setOpen] = useState(false)
   const [notes, setNotes] = useState(null) // null = todavía no se cargaron
   const [facts, setFacts] = useState(null) // string[] | null
+  const [emotions, setEmotions] = useState(null)
   const [newFact, setNewFact] = useState('')
   const base = `/contacts/${encodeURIComponent(number)}`
 
   const toggle = async () => {
     if (!open && notes === null) {
       try {
-        const [n, m] = await Promise.all([api(`${base}/notes`), api(`${base}/memory`)])
+        const [n, m, em] = await Promise.all([
+          api(`${base}/notes`),
+          api(`${base}/memory`),
+          api(`${base}/emotions`).catch(() => ({ state: null })),
+        ])
         setNotes(n.text || '')
         setFacts(m.facts || [])
+        setEmotions(em.state || null)
       } catch (e) { return notify(e.message) }
     }
     setOpen(!open)
+  }
+
+  const saveEmotions = async () => {
+    try {
+      const r = await api(`${base}/emotions`, 'PUT', { state: emotions })
+      setEmotions(r.state || emotions)
+      notify('Estado emocional guardado')
+    } catch (e) { notify(e.message) }
+  }
+
+  const resetEmotions = async () => {
+    try {
+      const r = await api(`${base}/emotions`, 'DELETE')
+      setEmotions(r.state || null)
+      notify('Estado emocional reiniciado')
+    } catch (e) { notify(e.message) }
   }
 
   const saveNotes = () => api(`${base}/notes`, 'PUT', { text: notes }).then(() => notify('Guardado'), (e) => notify(e.message))
@@ -49,7 +80,7 @@ export default function ContactStyle({ number, style, notify }) {
     <div style={{ marginTop: 4 }}>
       <p className="hint" style={{ margin: 0 }}>
         {style ? <>Estilo propio: {style.pairs ?? 0} conversaciones, {style.vocabulary ?? 0} palabras</> : 'Usa el estilo general (entrenalo con su chat en Entrenamiento)'}
-        {' · '}<a href="#" onClick={(e) => { e.preventDefault(); toggle() }}>{open ? 'Cerrar' : 'Cómo le hablo y memoria'}</a>
+        {' · '}<a href="#" onClick={(e) => { e.preventDefault(); toggle() }}>{open ? 'Cerrar' : 'Cómo le hablo, memoria y estado emocional'}</a>
       </p>
       {open && (
         <div style={{ marginTop: 8 }}>
@@ -98,6 +129,39 @@ export default function ContactStyle({ number, style, notify }) {
               <button onClick={addFact}>Agregar</button>
             </div>
           </div>
+
+          {emotions && (
+            <div className="settings-section" style={{ marginTop: 10, paddingTop: 10 }}>
+              <div className="row" style={{ justifyContent: 'space-between', marginBottom: 4 }}>
+                <h4 style={{ margin: 0 }}>Estado emocional (0–100)</h4>
+                <div className="row" style={{ margin: 0 }}>
+                  <button className="primary" onClick={saveEmotions}>Guardar</button>
+                  <button onClick={resetEmotions}>Reiniciar</button>
+                </div>
+              </div>
+              <p className="hint" style={{ marginBottom: 8 }}>
+                Se actualiza automáticamente en cada mensaje y moldea el tono del bot. Podés ajustarlo a mano si querés.
+              </p>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
+                {EMOTIONS.map(([key, label]) => (
+                  <label key={key} className="f" style={{ minWidth: 0 }}>
+                    <span style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>{label}</span>
+                      <strong>{emotions[key] ?? 0}</strong>
+                    </span>
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      value={emotions[key] ?? 0}
+                      onChange={(e) => setEmotions({ ...emotions, [key]: Number(e.target.value) })}
+                      style={{ padding: 0 }}
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

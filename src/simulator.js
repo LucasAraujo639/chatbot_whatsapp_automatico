@@ -33,14 +33,16 @@ export function validateMessages(messages, { lastRole = "user" } = {}) {
   return { history: normalized, lastBatchSize, lastText: messages.at(-1).role === "user" ? [messages.at(-1).content].flat().join("\n") : "" };
 }
 
-// Cuánto "escribiría" el bot antes de cada mensaje (mismo cálculo que el envío real).
-const pacing = (parts, deps) => plannedDelays(parts.length, deps.getConfig().typing);
+// Cuánto "escribiría" el bot antes de cada mensaje (mismo cálculo que el envío real, según el largo de cada burbuja).
+const pacing = (parts, deps) => plannedDelays(parts, deps.getConfig().typing);
 
 // Pide la respuesta al modelo y arma el resultado común a ambas simulaciones.
 async function generate(history, opts, deps) {
-  const { parts, blocked, notes, flagged } = await deps.respond(history.slice(-CONTEXT_MESSAGES), opts);
-  if (!parts.length && !blocked) throw new Error("El modelo no devolvió texto");
-  return { paused: false, topic: null, parts, blocked, notes, flagged, delaysMs: pacing(parts, deps) };
+  const { parts, blocked, skipped, ignoreUser, notes, flagged } = await deps.respond(history.slice(-CONTEXT_MESSAGES), opts);
+  if (skipped) return { paused: false, skipped: true, topic: null, parts: [], blocked: null, notes: [...(notes || []), "El bot decidió no responder (mensaje irrelevante)."], flagged, delaysMs: [] };
+  if (!parts.length && !blocked && !ignoreUser) throw new Error("El modelo no devolvió texto");
+  const extraNotes = ignoreUser ? [...(notes || []), "Corte de rostro ([IGNORE_USER]): en real el bot marcaría este contacto como ignorado y dejaría de responderle hasta que lo reactives."] : notes;
+  return { paused: false, ignoreUser: !!ignoreUser, topic: null, parts, blocked, notes: extraNotes, flagged, delaysMs: pacing(parts, deps) };
 }
 
 export async function simulateTurn(rawMessages, deps, contact) {

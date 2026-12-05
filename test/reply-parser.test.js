@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseReply, formatIncoming, plainText } from "../src/reply-parser.js";
+import { parseReply, formatIncoming, plainText, humanizeText } from "../src/reply-parser.js";
 
 test("sin marcadores: partes sin cita", () => assert.deepEqual(parseReply("hola\n---\n que tal \n---\n", 0), [{ text: "hola", replyTo: null }, { text: "que tal", replyTo: null }]));
 test("marcador válido → replyTo", () => assert.deepEqual(parseReply("[2] jaja sí", 3), [{ text: "jaja sí", replyTo: 2 }]));
@@ -32,4 +32,10 @@ test("separa citas [N] en líneas distintas aunque falte ---", () => {
     { text: "jaja mal", replyTo: 1 },
     { text: "sí tipo 8 llego", replyTo: 2 },
   ]);
+});
+test("humanizeText quita rastros de IA (markdown, comillas, guiones largos y punto final en informal)", () => {
+  assert.equal(humanizeText('"**jaja** sí."', { replyStyle: "informal" }), "jaja sí");
+  assert.equal(humanizeText("- todo bien — vos?", { replyStyle: "informal" }), "todo bien, vos?");
+  assert.equal(humanizeText("bueno...", { replyStyle: "informal" }), "bueno...");
+  assert.equal(humanizeText("Hola, todo muy bien.", { replyStyle: "formal" }), "Hola, todo muy bien.");
 });
