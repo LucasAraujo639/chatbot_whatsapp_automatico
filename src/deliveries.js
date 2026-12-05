@@ -2,8 +2,9 @@
 // Reglas puras sin disco ni HTTP: la persistencia llega por `store` (src/adapters/deliveries-docs.js).
 
 export const DELIVERY_STATUSES = ["pending", "sent", "rejected"];
-export const DEFAULT_RECEIPT_REPLY = "Recibido! Ya lo reviso y enseguida te paso el link.";
-export const DEFAULT_DELIVERY_TEMPLATE = "Listo! Acá tenés tu {pack}: {url}";
+export const DEFAULT_RECEIPT_REPLY = "Ahí enseguida te paso el link";
+export const DEFAULT_DELIVERY_TEMPLATE = "Acá tenés tu {pack}: {url}";
+export const DEFAULT_DELIVERY_FOLLOWUP = "que lo disfrutes mucho bb 🔥 después contame qué te pareció";
 const MAX_ENTRIES = 100;
 
 export class DeliveryError extends Error {
@@ -140,30 +141,41 @@ export function createDeliveryService({
     return entry;
   }
 
-  function resolveDelivery({ packId, url, message }) {
+  function resolveDelivery({ packId, url, message, followUp }) {
     const sales = salesOf();
     const pack = (sales.packs ?? []).find((p) => p.id === packId) ?? null;
     const finalUrl = String(url ?? pack?.url ?? "").trim();
     const custom = String(message ?? "").trim();
     if (!finalUrl && !custom) throw new DeliveryError("Falta el link externo del pack", 400);
     const finalText = custom || formatDeliveryMessage(sales.deliveryTemplate, { packName: pack?.name, url: finalUrl });
-    return { pack, finalUrl, finalText };
+    const rawFollowUp = followUp !== undefined ? followUp : (sales.deliveryFollowUp ?? DEFAULT_DELIVERY_FOLLOWUP);
+    const finalFollowUp = String(rawFollowUp ?? "").trim();
+    return { pack, finalUrl, finalText, finalFollowUp };
   }
 
-  async function approve(id, { packId, url, message } = {}) {
+  async function sendDeliveryMessages(contactId, finalText, finalFollowUp, dryRun) {
+    await sendText(contactId, finalText, dryRun);
+    const sentEntries = [{ role: "assistant", content: finalText }];
+    if (finalFollowUp) {
+      await sendText(contactId, finalFollowUp, dryRun);
+      sentEntries.push({ role: "assistant", content: finalFollowUp });
+    }
+    recordHistory(contactId, sentEntries);
+  }
+
+  async function approve(id, { packId, url, message, followUp } = {}) {
     const entry = store.get(id);
     if (!entry) throw new DeliveryError("Entrega no encontrada", 404);
     if (entry.status !== "pending") throw new DeliveryError("Esta entrega ya fue procesada", 409);
 
     const cfg = getConfig();
-    const { pack, finalUrl, finalText } = resolveDelivery({ packId, url, message });
-    await sendText(entry.contactId, finalText, cfg.dryRun);
-    recordHistory(entry.contactId, [{ role: "assistant", content: finalText }]);
+    const { pack, finalUrl, finalText, finalFollowUp } = resolveDelivery({ packId, url, message, followUp });
+    await sendDeliveryMessages(entry.contactId, finalText, finalFollowUp, cfg.dryRun);
     const updated = store.markSent(id, {
       packId: pack?.id ?? null,
       packName: pack?.name ?? "",
       deliveredUrl: finalUrl,
-      deliveredText: finalText,
+      deliveredText: finalFollowUp ? `${finalText}\n---\n${finalFollowUp}` : finalText,
     });
     setContactPaused(entry.contactId, false);
     onChange();
@@ -181,19 +193,18 @@ export function createDeliveryService({
     return updated;
   }
 
-  async function sendManual({ contactId, username = "", name = "", packId, url, message } = {}) {
+  async function sendManual({ contactId, username = "", name = "", packId, url, message, followUp } = {}) {
     const cid = String(contactId ?? "").trim();
     if (!cid) throw new DeliveryError("Falta el contacto destinatario", 400);
     const cfg = getConfig();
-    const { pack, finalUrl, finalText } = resolveDelivery({ packId, url, message });
-    await sendText(cid, finalText, cfg.dryRun);
-    recordHistory(cid, [{ role: "assistant", content: finalText }]);
+    const { pack, finalUrl, finalText, finalFollowUp } = resolveDelivery({ packId, url, message, followUp });
+    await sendDeliveryMessages(cid, finalText, finalFollowUp, cfg.dryRun);
     const entry = store.record({ contactId: cid, username, name, attachments: [], text: "(envío manual)" });
     const updated = store.markSent(entry.id, {
       packId: pack?.id ?? null,
       packName: pack?.name ?? "",
       deliveredUrl: finalUrl,
-      deliveredText: finalText,
+      deliveredText: finalFollowUp ? `${finalText}\n---\n${finalFollowUp}` : finalText,
     });
     setContactPaused(cid, false);
     onChange();

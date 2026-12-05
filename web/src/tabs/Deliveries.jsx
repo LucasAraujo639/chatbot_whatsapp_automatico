@@ -138,8 +138,9 @@ export default function Deliveries({ s, save, notify }) {
   const [filter, setFilter] = useState('pending')
   const [enabled, setEnabled] = useState(sales.enabled !== false)
   const [mercadopago, setMercadopago] = useState(sales.mercadopago || '')
-  const [receiptReply, setReceiptReply] = useState(sales.receiptReply || 'Recibido! Ya lo reviso y enseguida te paso el link.')
-  const [deliveryTemplate, setDeliveryTemplate] = useState(sales.deliveryTemplate || 'Listo! Acá tenés tu {pack}: {url}')
+  const [receiptReply, setReceiptReply] = useState(sales.receiptReply || 'Ahí enseguida te paso el link')
+  const [deliveryTemplate, setDeliveryTemplate] = useState(sales.deliveryTemplate || 'Acá tenés tu {pack}: {url}')
+  const [deliveryFollowUp, setDeliveryFollowUp] = useState(sales.deliveryFollowUp ?? 'que lo disfrutes mucho bb 🔥 después contame qué te pareció')
   const [draftPacks, setDraftPacks] = useState(packs)
   const [newName, setNewName] = useState('')
   const [newPrice, setNewPrice] = useState('')
@@ -154,10 +155,11 @@ export default function Deliveries({ s, save, notify }) {
   useEffect(() => {
     setEnabled(sales.enabled !== false)
     setMercadopago(sales.mercadopago || '')
-    setReceiptReply(sales.receiptReply ?? 'Recibido! Ya lo reviso y enseguida te paso el link.')
-    setDeliveryTemplate(sales.deliveryTemplate ?? 'Listo! Acá tenés tu {pack}: {url}')
+    setReceiptReply(sales.receiptReply ?? 'Ahí enseguida te paso el link')
+    setDeliveryTemplate(sales.deliveryTemplate ?? 'Acá tenés tu {pack}: {url}')
+    setDeliveryFollowUp(sales.deliveryFollowUp ?? 'que lo disfrutes mucho bb 🔥 después contame qué te pareció')
     setDraftPacks(sales.packs || [])
-  }, [sales.enabled, sales.mercadopago, sales.receiptReply, sales.deliveryTemplate, JSON.stringify(sales.packs || [])])
+  }, [sales.enabled, sales.mercadopago, sales.receiptReply, sales.deliveryTemplate, sales.deliveryFollowUp, JSON.stringify(sales.packs || [])])
 
   const addPack = () => {
     if (!newName.trim() || !newUrl.trim()) return notify('Completá nombre y link externo del pack')
@@ -176,6 +178,7 @@ export default function Deliveries({ s, save, notify }) {
       mercadopago: mercadopago.trim(),
       receiptReply: receiptReply.trim(),
       deliveryTemplate: deliveryTemplate.trim(),
+      deliveryFollowUp: deliveryFollowUp.trim(),
       packs: draftPacks,
     },
   }, 'Configuración de entregas guardada')
@@ -257,6 +260,13 @@ export default function Deliveries({ s, save, notify }) {
           <label className="f">
             Plantilla de entrega (usá {'{pack}'} y {'{url}'})
             <input value={deliveryTemplate} onChange={(e) => setDeliveryTemplate(e.target.value)} />
+          </label>
+        </div>
+
+        <div className="row">
+          <label className="f">
+            Mensaje aparte después del pack (opcional; dejalo vacío para no enviarlo)
+            <input value={deliveryFollowUp} onChange={(e) => setDeliveryFollowUp(e.target.value)} placeholder="que lo disfrutes mucho bb 🔥 después contame qué te pareció" />
           </label>
         </div>
 

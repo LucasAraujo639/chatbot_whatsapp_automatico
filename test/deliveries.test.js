@@ -47,8 +47,9 @@ test("servicio: recordReceipt pausa y confirma; approve envía link editable, re
     sales: {
       enabled: true,
       mercadopago: "mi.alias.mp",
-      receiptReply: "Recibido! Ya lo reviso.",
-      deliveryTemplate: "Listo! Acá tenés tu {pack}: {url}",
+      receiptReply: "Ahí enseguida te paso el link",
+      deliveryTemplate: "Acá tenés tu {pack}: {url}",
+      deliveryFollowUp: "que lo disfrutes mucho bb 🔥 después contame qué te pareció",
       packs: [{ id: "p1", name: "Pack básico", price: "$5000", url: "https://ext/basico" }],
     },
   };
@@ -73,16 +74,26 @@ test("servicio: recordReceipt pausa y confirma; approve envía link editable, re
   });
 
   assert.deepEqual(paused, [{ id: "ig42", p: true }]);
-  assert.deepEqual(sent, [{ to: "ig42", text: "Recibido! Ya lo reviso." }]);
+  assert.deepEqual(sent, [{ to: "ig42", text: "Ahí enseguida te paso el link" }]);
   assert.equal(history.length, 1);
 
-  // Aprobar editando el link antes de enviar
+  // Aprobar editando el link antes de enviar: manda el link y el mensaje aparte en dos burbujas
   const approved = await svc.approve(entry.id, { packId: "p1", url: "https://ext/link-unico-99" });
   assert.equal(approved.status, "sent");
   assert.equal(approved.deliveredUrl, "https://ext/link-unico-99");
-  assert.equal(sent[1].text, "Listo! Acá tenés tu Pack básico: https://ext/link-unico-99");
+  assert.equal(sent[1].text, "Acá tenés tu Pack básico: https://ext/link-unico-99");
+  assert.equal(sent[2].text, "que lo disfrutes mucho bb 🔥 después contame qué te pareció");
   assert.deepEqual(paused.at(-1), { id: "ig42", p: false });
+  assert.equal(history.at(-1).entries.length, 2);
   assert.equal(history.at(-1).entries[0].role, "assistant");
+  assert.equal(history.at(-1).entries[1].content, "que lo disfrutes mucho bb 🔥 después contame qué te pareció");
+
+  // Si deliveryFollowUp queda vacío, solo manda el mensaje del pack
+  cfg.sales.deliveryFollowUp = "";
+  const countBefore = sent.length;
+  await svc.sendManual({ contactId: "ig42", packId: "p1", url: "https://ext/solo-uno" });
+  assert.equal(sent.length, countBefore + 1);
+  assert.equal(sent.at(-1).text, "Acá tenés tu Pack básico: https://ext/solo-uno");
 
   // No se puede aprobar dos veces
   await assert.rejects(() => svc.approve(entry.id, { packId: "p1" }), { status: 409 });

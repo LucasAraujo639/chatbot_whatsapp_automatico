@@ -63,8 +63,9 @@ export const DEFAULTS = {
     sales: {
       enabled: true,
       mercadopago: "",
-      receiptReply: "Recibido! Ya lo reviso y enseguida te paso el link.",
-      deliveryTemplate: "Listo! Acá tenés tu {pack}: {url}",
+      receiptReply: "Ahí enseguida te paso el link",
+      deliveryTemplate: "Acá tenés tu {pack}: {url}",
+      deliveryFollowUp: "que lo disfrutes mucho bb 🔥 después contame qué te pareció",
       packs: [], // { id, name, price, url }
     },
   },
