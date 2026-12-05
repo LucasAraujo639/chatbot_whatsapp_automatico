@@ -124,3 +124,36 @@ test("un error al entregar se informa con el número y no tira el proceso", asyn
   await s.fire();
   assert.deepEqual(s.errors, [{ number: NUMBER, message: "falló el modelo" }]);
 });
+
+test("mensajes que llegan mientras se está enviando una respuesta se agrupan y esperan a que termine", async () => {
+  let nextId = 0;
+  const timers = new Map();
+  const delivered = [];
+  let releaseFirst;
+  const firstDone = new Promise((r) => { releaseFirst = r; });
+  const buffer = createMessageBuffer({
+    getConfig: () => ({ debounceMinSec: 6, debounceMaxSec: 6, manualPauseMin: 30 }),
+    canReply: () => true,
+    deliver: async (_number, msgs) => {
+      const texts = msgs.map((m) => m.text);
+      delivered.push(texts);
+      if (delivered.length === 1) await firstDone;
+    },
+    random: () => 0,
+    setTimer: (fn, ms) => { timers.set(++nextId, { fn, ms }); return nextId; },
+    clearTimer: (id) => timers.delete(id),
+  });
+  const fire = async () => { const [[id, t]] = [...timers]; timers.delete(id); await t.fn(); };
+
+  buffer.add(NUMBER, msg("hola"), "jid");
+  const firstPromise = fire();
+  // Mientras la primera entrega está en curso, llegan dos mensajes seguidos
+  buffer.add(NUMBER, msg("como estas"), "jid");
+  buffer.add(NUMBER, msg("todo bien?"), "jid");
+  assert.equal(timers.size, 0); // no dispara otra entrega en paralelo
+  releaseFirst();
+  await firstPromise;
+  assert.equal(timers.size, 1); // ahora sí programa una espera única para el nuevo bloque
+  await fire();
+  assert.deepEqual(delivered, [["hola"], ["como estas", "todo bien?"]]);
+});

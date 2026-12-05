@@ -1,37 +1,35 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import express from "express";
 import { createUnknownInbox, KEPT_MESSAGES, EXTRA_MESSAGES } from "../src/unknown-inbox.js";
-import { createUnknownInboxFile } from "../src/adapters/unknown-inbox-file.js";
+import { createUnknownInboxDocs } from "../src/adapters/unknown-inbox-docs.js";
+import { createMemoryDocStore } from "../src/adapters/doc-store.js";
 import { createUnknownService } from "../src/unknown-service.js";
 import { buildGreeterPrompt, draftGreeting, sanitizeGreeter } from "../src/greeter.js";
-import { createGreeterStore } from "../src/adapters/greeter-file.js";
+import { createGreeterStore } from "../src/adapters/greeter-docs.js";
 import { createUnknownRouter } from "../src/routes/unknown.js";
 import { createAddressBook } from "../src/adapters/whatsapp.js";
 
-const tmpFile = (name) => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "unknown-")), name);
+const newInbox = (docs = createMemoryDocStore()) => createUnknownInboxDocs(docs, "wa:inbox");
 const NUMBER = "5491100000009";
 const msg = (text, extra = {}) => ({ phones: [NUMBER], address: "jid-9", text, ref: {}, id: `id-${text}`, fromOwner: false, pushName: "Juan", senderLabel: NUMBER, ...extra });
 
 // ---------- bandeja ----------
 
-test("la bandeja guarda el primer mensaje + EXTRA_MESSAGES y persiste en disco", () => {
-  const file = tmpFile("inbox.json");
-  const inbox = createUnknownInboxFile(file);
+test("la bandeja guarda el primer mensaje + EXTRA_MESSAGES y persiste en el store", () => {
+  const docs = createMemoryDocStore();
+  const inbox = newInbox(docs);
   for (let i = 1; i <= EXTRA_MESSAGES + 3; i++) inbox.record({ number: NUMBER, label: NUMBER, address: "jid", text: `m${i}` });
   const e = inbox.get(NUMBER);
   assert.ok(KEPT_MESSAGES > EXTRA_MESSAGES);
   assert.equal(e.messages.length, EXTRA_MESSAGES + 1);
   assert.equal(e.messages.at(-1).text, `m${EXTRA_MESSAGES + 1}`);
   assert.equal(e.status, "pending");
-  assert.equal(createUnknownInboxFile(file).list().length, 1); // se relee del archivo
+  assert.equal(newInbox(docs).list().length, 1); // se relee del documento
 });
 
 test("la bandeja usa la dirección como id si no hay número y valida el estado", () => {
-  const inbox = createUnknownInboxFile(tmpFile("inbox.json"));
+  const inbox = newInbox();
   inbox.record({ number: null, label: "123 (ID interno)", address: "123@lid", text: "hola" });
   assert.ok(inbox.get("123@lid"));
   assert.equal(inbox.setStatus("123@lid", "cualquiera"), null);
@@ -61,7 +59,7 @@ test("el prompt del asistente incluye instrucciones y reglas", () => {
 
 test("sanitizeGreeter descarta reglas incompletas", () => {
   assert.deepEqual(sanitizeGreeter({ instructions: " x ", rules: [{ when: "a", reply: "" }, { when: "b", reply: "c" }, null] }), { instructions: "x", rules: [{ when: "b", reply: "c" }] });
-  const store = createGreeterStore(tmpFile("greeter.json"));
+  const store = createGreeterStore(createMemoryDocStore(), "wa:greeter");
   assert.deepEqual(store.load(), { instructions: "", rules: [] });
   store.save({ instructions: "hola", rules: [{ when: "a", reply: "b" }] });
   assert.equal(store.load().rules.length, 1);
@@ -88,7 +86,7 @@ function setup({ cfg = {}, inAgenda = false, connected = true, profile = async (
   let changes = 0;
   const service = createUnknownService({
     getConfig: () => config,
-    inbox: createUnknownInboxFile(tmpFile("inbox.json")),
+    inbox: newInbox(),
     messenger: { isConnected: () => connected, addressFor: (n) => `${n}@pn`, showTyping: async () => {}, send: async (address, text) => { sent.push({ address, text }); } },
     draft: async (texts) => `borrador: ${texts.join(" | ")}`,
     isInAddressBook: () => inAgenda,
@@ -239,14 +237,14 @@ test("sin WhatsApp conectado aceptar falla y queda pendiente", async () => {
 // ---------- agenda ----------
 
 test("la agenda guarda solo contactos con nombre (agendados) y en todas sus variantes", () => {
-  const book = createAddressBook(tmpFile("book.json"));
+  const book = createAddressBook(createMemoryDocStore());
   book.update([{ id: "5491111111111@s.whatsapp.net", notify: "solo perfil" }, { id: "x@lid", phoneNumber: "5491122222222@s.whatsapp.net", name: "Ana" }]);
   assert.equal(book.has("5491111111111"), false);
   assert.equal(book.has("5491122222222"), true);
 });
 
 test("agenda: un contacto que llega con nombre vacío (lo borraste) se quita; sin campo name no se toca", () => {
-  const book = createAddressBook(tmpFile("book.json"));
+  const book = createAddressBook(createMemoryDocStore());
   book.update([{ id: "5491122222222@s.whatsapp.net", name: "Ana" }, { id: "5491133333333@s.whatsapp.net", name: "Beto" }]);
   book.update([{ id: "5491133333333@s.whatsapp.net", imgUrl: "changed" }]);
   book.update([{ id: "5491122222222@s.whatsapp.net", name: undefined }]);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeBurst, normalizeTyping, pickBurstSize, limitParts, typingDelayMs, plannedDelays } from "../src/pacing.js";
+import { normalizeBurst, normalizeTyping, pickBurstSize, limitParts, typingDelayMs, betweenBubblesMs, plannedDelays } from "../src/pacing.js";
 
 test("normalizeBurst: defaults, límites y orden", () => {
   assert.deepEqual(normalizeBurst(undefined), { min: 1, max: 3 });
@@ -35,4 +35,17 @@ test("typingDelayMs queda dentro del rango", () => {
   assert.equal(typingDelayMs(t, () => 1), 6000);
   assert.equal(typingDelayMs({ minSec: 3, maxSec: 3 }, () => 0.7), 3000);
   assert.equal(plannedDelays(3, t, () => 0.5).length, 3);
+});
+
+test("typingDelayMs escala según el largo del mensaje y betweenBubblesMs respeta 0", () => {
+  const t = { minSec: 2, maxSec: 6 };
+  const shortMs = typingDelayMs(t, () => 0.5, "jaja");
+  const longMs = typingDelayMs(t, () => 0.5, "recién llego a casa re cansado, ahora veo qué preparo para cenar hoy");
+  assert.ok(shortMs < longMs, `esperaba ${shortMs} < ${longMs}`);
+  assert.ok(shortMs >= 2000 && longMs <= 6000);
+  const delays = plannedDelays([{ text: "si" }, { text: "dale ahora en un rato salgo para allá y te aviso cuando llego" }], t, () => 0.5);
+  assert.ok(delays[0] < delays[1]);
+  assert.equal(betweenBubblesMs({ minSec: 0, maxSec: 0 }), 0);
+  const pause = betweenBubblesMs(t, () => 0.5);
+  assert.ok(pause >= 450 && pause <= 1100);
 });

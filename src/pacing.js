@@ -34,10 +34,27 @@ export function limitParts(parts, max) {
   return head;
 }
 
-// Cuánto tarda en "escribir" cada mensaje, al azar dentro del rango configurado.
-export function typingDelayMs(typing, rng = Math.random) {
+// Cuánto tarda en "escribir" cada mensaje: si se pasa `text`, escala según el largo del mensaje
+// (como alguien tipeando en el celular, ~13 caracteres/seg + variación natural) dentro de [minSec, maxSec].
+export function typingDelayMs(typing, rng = Math.random, text = null) {
   const { minSec, maxSec } = normalizeTyping(typing);
-  return Math.round((minSec + rng() * (maxSec - minSec)) * 1000);
+  if (text == null || maxSec <= minSec) return Math.round((minSec + rng() * (maxSec - minSec)) * 1000);
+  const len = String(text).trim().length;
+  // 0..80 caracteres mapean de 0 a 1 con un toque de variación aleatoria (±18%) para que nunca sea mecánico.
+  const baseRatio = Math.min(1, len / 80);
+  const jitter = (rng() - 0.5) * 0.36;
+  const ratio = Math.min(1, Math.max(0, baseRatio + jitter));
+  return Math.round((minSec + ratio * (maxSec - minSec)) * 1000);
 }
 
-export const plannedDelays = (count, typing, rng = Math.random) => Array.from({ length: count }, () => typingDelayMs(typing, rng));
+// Pausa breve entre burbujas consecutivas (como soltar Enter y empezar a escribir la siguiente).
+export function betweenBubblesMs(typing, rng = Math.random) {
+  const { maxSec } = normalizeTyping(typing);
+  if (maxSec <= 0) return 0;
+  return Math.round(450 + rng() * 650);
+}
+
+export const plannedDelays = (countOrParts, typing, rng = Math.random) =>
+  Array.isArray(countOrParts)
+    ? countOrParts.map((p) => typingDelayMs(typing, rng, typeof p === "string" ? p : p?.text ?? ""))
+    : Array.from({ length: countOrParts }, () => typingDelayMs(typing, rng));

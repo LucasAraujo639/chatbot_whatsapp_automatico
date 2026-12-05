@@ -19,6 +19,27 @@ export function detectIntent(text) {
 const FAREWELL = /descans|dormi(?:te|lona|lon|r)?\b|dulces suenos|que suenes|hasta manana|chau/;
 export const isFarewell = (text) => FAREWELL.test(normalize(text ?? ""));
 
+// Detecta cuando el contacto da las buenas noches / se va a dormir.
+export const isGoodnight = (text) => detectIntent(text)?.id === "buenas_noches" || /\bhasta manana\b/.test(normalize(text ?? ""));
+
+// Detecta mensajes compuestos únicamente por emojis / íconos sin palabras ni números ni preguntas.
+const HAS_WORD_OR_QUESTION = /[\p{L}\p{N}?¿]/u;
+const HAS_EMOJI = /[\p{Extended_Pictographic}\u2600-\u27BF]/u;
+export const isEmojiOnly = (text) => {
+  const s = String(text ?? "").trim();
+  return Boolean(s) && !HAS_WORD_OR_QUESTION.test(s) && HAS_EMOJI.test(s);
+};
+
+// Detecta cierres o acuses mínimos sin contenido real (ej. "ok", "dale", "jajaja", "bueno", "ah", "listo").
+const TRIVIAL_ACK_RE = /^(?:(?:ja|je|ji|ha){2,}j?|ok(?:ey|ay|i|is)?|dale+|listo+|bueno+|joya+|genial+|piola+|bien+|sisi+|si+|no+|ah+|eh+|uh+|oh+|mm+|hm+|xd+|mal+|de una|ta bien|esta bien|todo bien|perfecto|barbaro|genial|gracias|graciass|de nada|igual|obvio|claro|re|posta|uff+|pff+)(?:\s+(?:ja|je|ji|ha){2,}j?)?$/i;
+export const isTrivialAck = (text) => {
+  const raw = String(text ?? "").trim();
+  if (!raw || /[?¿]/.test(raw)) return false;
+  // Quita emojis y signos de puntuación suaves para evaluar solo las palabras.
+  const cleaned = normalize(raw.replace(/[\p{Extended_Pictographic}\u2600-\u27BF!¡.,…]+/gu, " "));
+  return Boolean(cleaned) && cleaned.length <= 24 && TRIVIAL_ACK_RE.test(cleaned);
+};
+
 // ¿El contacto dijo en sus últimos mensajes que se va a dormir / se despide?
 export function sheIsLeaving(history, lastUserMessages = 2) {
   return history.filter((m) => m.role === "user").slice(-lastUserMessages)

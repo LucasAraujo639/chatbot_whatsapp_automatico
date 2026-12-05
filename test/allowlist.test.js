@@ -1,15 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import express from "express";
 import { createAllowlist, normalizeWord } from "../src/allowlist.js";
 import { createVocabularyRouter } from "../src/routes/vocabulary.js";
 import { respond } from "../src/responder.js";
 import { buildLexicon } from "../src/lexicon.js";
+import { createMemoryDocStore } from "../src/adapters/doc-store.js";
 
-const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "allow-")), "allow.json");
+const newAllowlist = (docs = createMemoryDocStore()) => createAllowlist(docs, "wa:style");
 
 test("normalizeWord acepta una palabra y rechaza el resto", () => {
   assert.equal(normalizeWord("  Holuu "), "holuu");
@@ -17,9 +15,12 @@ test("normalizeWord acepta una palabra y rechaza el resto", () => {
 });
 
 test("add es idempotente, ordena y persiste; remove la saca", () => {
-  const a = createAllowlist(tmpFile());
+  const docs = createMemoryDocStore();
+  const a = newAllowlist(docs);
   a.add("Holuu"); a.add("holuu"); a.add("bebu");
   assert.deepEqual(a.list(), ["bebu", "holuu"]);
+  assert.deepEqual(newAllowlist(docs).list(), ["bebu", "holuu"]); // quedó en el documento wa:style/allowlist
+  assert.deepEqual(docs.dump()["wa:style"].allowlist, ["bebu", "holuu"]);
   assert.equal(a.add("dos palabras"), null);
   a.remove("HOLUU");
   assert.deepEqual(a.list(), ["bebu"]);
@@ -28,7 +29,7 @@ test("add es idempotente, ordena y persiste; remove la saca", () => {
 test("API: agregar, listar, borrar y rechazar inválidas", async () => {
   let changes = 0;
   const app = express(); app.use(express.json());
-  app.use("/v", createVocabularyRouter({ allowlist: createAllowlist(tmpFile()), onChange: () => changes++ }));
+  app.use("/v", createVocabularyRouter({ allowlist: newAllowlist(), onChange: () => changes++ }));
   const srv = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
   const url = (p) => `http://localhost:${srv.address().port}/v${p}`;
   const json = (method, p, body) => fetch(url(p), { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) }).then(async (r) => [r.status, await r.json()]);

@@ -1,15 +1,22 @@
 import { QRCodeSVG } from 'qrcode.react'
-import { api } from '../api'
+import { usePlatform } from '../platform'
 import AllowWords from '../components/AllowWords'
 
 const KIND = { in: 'recibido', out: 'enviado', dry: 'simulado', alert: 'alerta', info: 'info', error: 'error' }
 
 export default function Panel({ s, save, notify, applyConfig }) {
+  const { api, key: platform } = usePlatform()
   const c = s.config
   const dry = c.dryRun
   return (
     <>
-      {s.connection !== 'open' && (
+      {platform === 'instagram' && s.connection !== 'open' && (
+        <div className="card">
+          <h2>Conectar Instagram</h2>
+          <p className="hint">{s.error ? `No se pudo conectar: ${s.error}. ` : ''}Cargá el token de acceso, el app secret y el verify token en Ajustes → Conexión con Instagram, y suscribí el webhook en tu app de Meta.</p>
+        </div>
+      )}
+      {platform === 'whatsapp' && s.connection !== 'open' && (
         <div className="card">
           <h2>Conectar WhatsApp</h2>
           {s.connection === 'qr' && s.qr ? (
@@ -41,9 +48,21 @@ export default function Panel({ s, save, notify, applyConfig }) {
           </button>
         </div>
         {c.contacts.filter((x) => x.paused).map((x) => (
-          <div className="big" key={x.number}>
-            <div><h2>{x.name || x.number} está en pausa</h2><p className="hint" style={{ margin: 0 }}>Se pausó por un tema sensible. Respondé vos y reactivalo cuando quieras.</p></div>
-            <button className="primary" onClick={() => api(`/contacts/${x.number}/paused`, 'POST', { paused: false }).then((cfg) => { applyConfig(cfg); notify('Reactivado') })}>Reactivar</button>
+          <div className={'big' + (x.ignored ? ' live' : '')} key={x.number}>
+            <div>
+              <h2>
+                {x.name || (x.username ? '@' + x.username : x.number)}{' '}
+                {x.ignored ? <span className="tag" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}>Ignorado · [IGNORE_USER]</span> : 'está en pausa'}
+              </h2>
+              <p className="hint" style={{ margin: 0 }}>
+                {x.ignored
+                  ? 'El bot cortó la charla por boludeo o falta de respeto. Revisá el chat y elegí si querés volver a hablarle.'
+                  : 'Se pausó por un tema sensible. Respondé vos y reactivalo cuando quieras.'}
+              </p>
+            </div>
+            <button className="primary" onClick={() => api(`/contacts/${x.number}/paused`, 'POST', { paused: false }).then((cfg) => { applyConfig(cfg); notify('Reactivado') })}>
+              {x.ignored ? 'Volver a habilitar' : 'Reactivar'}
+            </button>
           </div>
         ))}
       </div>

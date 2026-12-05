@@ -1,14 +1,10 @@
 // Adaptador de WhatsApp (Baileys): conexión, reconexión, traducción de mensajes entrantes
 // al formato neutro del núcleo (IncomingMessage) e implementación del puerto Messenger.
 // Acá no hay reglas de negocio: qué contestar y cuándo lo decide src/conversation.js.
-import fs from "node:fs";
-import path from "node:path";
 import pino from "pino";
-import makeWASocket, { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, generateMessageID } from "@whiskeysockets/baileys";
+import makeWASocket, { DisconnectReason, fetchLatestBaileysVersion, generateMessageID } from "@whiskeysockets/baileys";
 import { numberOf, toPhoneJid, isValidNumber, numberVariants, phoneNumbersOf } from "../phone.js";
 
-const AUTH_DIR = "auth";
-const ADDRESS_BOOK_FILE = "data/address-book.json";
 const STALE_MESSAGE_SEC = 120; // un mensaje propio más viejo que esto es una reentrega, no algo escrito ahora
 const TYPING_REFRESH_MS = 8000; // WhatsApp apaga "escribiendo…" solo a los pocos segundos
 const MAX_RECONNECT_DELAY_MS = 30000;
@@ -27,7 +23,8 @@ export class NotConnectedError extends Error {
   constructor() { super("WhatsApp no está conectado todavía"); }
 }
 
-const isIgnoredChat = (jid) => !jid || jid.endsWith("@g.us") || jid === "status@broadcast";
+const isIgnoredChat = (jid) => !jid || jid === "status@broadcast";
+const isGroup = (jid) => jid.endsWith("@g.us");
 const messageText = (m) => m.message?.conversation || m.message?.extendedTextMessage?.text;
 // Mensajes viejos reentregados (reconexión/sincronización) no cuentan como "escribiste ahora".
 const isStale = (m) => m.messageTimestamp && Date.now() / 1000 - Number(m.messageTimestamp?.low ?? m.messageTimestamp ?? 0) > STALE_MESSAGE_SEC;
@@ -36,7 +33,9 @@ export function createWhatsAppAdapter({
   onMessage,                 // (IncomingMessage) => void
   onConnection = () => {},   // (status, qr) => void
   log = () => {},
-  addressBook = createAddressBook(ADDRESS_BOOK_FILE),
+  addressBook,               // createAddressBook(docs)
+  useAuthState,              // () => { state, saveCreds }: sesión guardada (src/adapters/wa-auth-docs.js)
+  clearAuthState,            // () => void: borra la sesión guardada (cerrar sesión)
 }) {
   const logError = (e) => log("error", String(e.message || e));
   let sock = null, stopping = false, retries = 0, reconnectTimer = null, connectTimer = null, connection = "closed";
@@ -74,7 +73,7 @@ export function createWhatsAppAdapter({
     stopping = false;
     dropSocket(); // nunca dos sockets a la vez: eso causa "connectionReplaced" y el bucle
     setConn("connecting");
-    const { state: auth, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+    const { state: auth, saveCreds } = await useAuthState();
     authKeys = auth.keys;
     let version;
     try { ({ version } = await fetchLatestBaileysVersion()); } catch {}
@@ -103,7 +102,7 @@ export function createWhatsAppAdapter({
             return scheduleReconnect(5000);
           }
           loggedOutOnce = false;
-          fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+          clearAuthState();
           log("info", "Sesión cerrada. Hay que escanear el QR de nuevo.");
           setConn("connecting");
           return scheduleReconnect(1000);
@@ -192,7 +191,7 @@ export function createWhatsAppAdapter({
     stopping = true;
     try { await sock?.logout(); } catch {}
     dropSocket();
-    fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+    clearAuthState();
     setConn("closed");
     retries = 0;
     await start();
@@ -218,9 +217,24 @@ export function createWhatsAppAdapter({
     if (isIgnoredChat(jid)) return;
     const text = messageText(m);
     if (!text) return;
-    const phones = await resolvePhoneNumbers(m);
     const fromOwner = !!m.key.fromMe;
     if (fromOwner && (sentByBot.has(m.key.id) || isStale(m))) return;
+    if (isGroup(jid)) {
+      // En un grupo el remitente es el participante; se contesta al grupo.
+      const sender = m.key.participant || m.key.participantAlt || "";
+      return onMessage({
+        group: { id: jid },
+        phones: phoneNumbersOf([sender, m.key.participantAlt]),
+        address: jid,
+        text,
+        ref: m,
+        id: m.key.id,
+        fromOwner,
+        senderName: fromOwner ? "" : m.pushName || numberOf(sender) || "",
+        senderLabel: numberOf(sender) || "",
+      });
+    }
+    const phones = await resolvePhoneNumbers(m);
     onMessage({
       phones,
       address: jid,
@@ -255,6 +269,13 @@ export function createWhatsAppAdapter({
     },
     notifyOwner: async (ownerNumber, text) => { await sock.sendMessage(toPhoneJid(ownerNumber), { text }); },
   };
+
+  // Grupos en los que estás, para elegirlos desde el panel.
+  async function listGroups() {
+    if (connection !== "open" || !sock) throw new NotConnectedError();
+    const all = await sock.groupFetchAllParticipating();
+    return Object.values(all).map((g) => ({ id: g.id, name: g.subject || g.id, size: g.participants?.length ?? 0 })).sort((a, b) => a.name.localeCompare(b.name));
+  }
 
   // Comprueba contra WhatsApp que el número exista; si no, sugiere la variante (ej. Argentina con/sin 9).
   async function verifyNumber(number) {
@@ -304,7 +325,7 @@ export function createWhatsAppAdapter({
   }
 
   return {
-    start, reconnect, stop, logout, verifyNumber, saveToAddressBook, fetchProfile, messenger,
+    start, reconnect, stop, logout, verifyNumber, saveToAddressBook, fetchProfile, messenger, listGroups,
     isInAddressBook, syncAddressBook,
     removeFromAddressBook: (phones) => addressBook.remove(phones),
   };
@@ -315,13 +336,11 @@ const contactNumbers = (c) => phoneNumbersOf([c.id, c.phoneNumber, c.jid, c.lid]
 // Números agendados en el teléfono, persistidos para no depender de que WhatsApp los vuelva a sincronizar.
 // Un contacto llega con `name` cuando está agendado; si llega con `name` vacío (lo borraste de la agenda)
 // se quita. Si `name` ni viene (ej. solo cambió la foto de perfil), no se toca.
-export function createAddressBook(file) {
-  let numbers = new Set();
-  try { numbers = new Set(JSON.parse(fs.readFileSync(file, "utf8"))); } catch {}
-  const save = () => {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify([...numbers]));
-  };
+// Se guarda como documento `<ns>/main` del store.
+export function createAddressBook(docs, ns = "wa:address-book") {
+  const saved = docs.read(ns, "main", []);
+  let numbers = new Set(Array.isArray(saved) ? saved : []);
+  const save = () => docs.write(ns, "main", [...numbers]);
   return {
     has: (number) => numbers.has(number),
     update(contacts) {

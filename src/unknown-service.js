@@ -20,6 +20,7 @@ export function createUnknownService({
   now = Date.now,
   log = () => {},
   onChange = () => {},
+  platformName = "WhatsApp",      // para los mensajes de error
 }) {
   const reported = new Set();
   const idOf = (msg) => msg.phones[0] || String(msg.address);
@@ -84,7 +85,7 @@ export function createUnknownService({
     if (cfg.dryRun) {
       log("dry", body, entry.label);
     } else {
-      if (!messenger.isConnected()) throw new InboxError("WhatsApp no está conectado todavía", 409);
+      if (!messenger.isConnected()) throw new InboxError(`${platformName} no está conectado todavía`, 409);
       await messenger.showTyping(entry.address, typingDelayMs(cfg.typing));
       await messenger.send(entry.address, body);
       log("out", body, entry.label);
@@ -102,7 +103,7 @@ export function createUnknownService({
     const entry = find(id);
     const clean = String(name ?? "").trim();
     if (!clean) throw new InboxError("Poné un nombre para agendarlo");
-    if (!entry.number) throw new InboxError("WhatsApp no dio el número real de este chat; no se puede agendar");
+    if (!entry.number) throw new InboxError(`${platformName} no dio el número real de este chat; no se puede agendar`);
     await saveToAddressBook(entry.number, clean);
     log("info", `Agendado como "${clean}"`, entry.number);
     return setStatus(id, "saved");

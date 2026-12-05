@@ -1,7 +1,5 @@
 // Palabras que el dueño aprobó a mano ("sí, esta la uso"). Viven aparte del corpus entrenado
-// para no perderse al reimportar el chat. `createAllowlist(file)` permite testearlo sin tocar data/.
-import fs from "node:fs";
-import path from "node:path";
+// para no perderse al reimportar el chat. Se guardan en el doc-store del usuario (`<ns>/allowlist`).
 import { tokenize } from "./lexicon.js";
 
 export const MAX_WORD_LENGTH = 40;
@@ -13,9 +11,10 @@ export function normalizeWord(raw) {
   return word && word.length <= MAX_WORD_LENGTH ? word : null;
 }
 
-export function createAllowlist(file) {
-  const read = () => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return []; } };
-  const write = (list) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(list, null, 2)); return list; };
+/** @param {import("./adapters/doc-store.js").DocStore} docs  @param {string} ns  Namespace del estilo (wa:style, ig:style). */
+export function createAllowlist(docs, ns) {
+  const read = () => { const l = docs.read(ns, "allowlist", []); return Array.isArray(l) ? [...l] : []; };
+  const write = (list) => docs.write(ns, "allowlist", list);
   return {
     list: read,
     add(raw) {
@@ -30,5 +29,3 @@ export function createAllowlist(file) {
     },
   };
 }
-
-export const allowlist = createAllowlist("data/style-allowlist.json");

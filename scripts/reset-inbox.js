@@ -1,10 +1,14 @@
-// Vacía la bandeja de desconocidos para volver a probar desde cero. No toca la sesión de WhatsApp (auth/),
-// ni la configuración, ni el historial con tus contactos. Correrlo con el bot APAGADO: si está prendido,
-// tiene la bandeja en memoria y la vuelve a escribir con el próximo mensaje.
-import fs from "node:fs";
+// Vacía la bandeja de desconocidos de una cuenta para volver a probar desde cero. No toca la sesión de
+// WhatsApp, ni la configuración, ni el historial con tus contactos.
+//   npm run reset:inbox -- <usuario> [whatsapp|instagram]
+// Correrlo con el bot APAGADO: si está prendido, tiene la bandeja en memoria y la vuelve a guardar con el
+// próximo mensaje.
 import net from "node:net";
+import { storeFromEnv, findUserOrExit } from "./store.js";
 
-const FILE = "data/unknown-inbox.json";
+const [login, platform = "whatsapp"] = process.argv.slice(2);
+const NS = { whatsapp: "wa:inbox", instagram: "ig:inbox" }[platform];
+if (!login || !NS) { console.error("Uso: npm run reset:inbox -- <usuario> [whatsapp|instagram]"); process.exit(1); }
 const PORT = Number(process.env.PORT || 3001);
 
 const inUse = await new Promise((resolve) => {
@@ -16,5 +20,7 @@ if (inUse) {
   process.exit(1);
 }
 
-if (fs.existsSync(FILE)) { fs.rmSync(FILE); console.log("Bandeja de desconocidos vaciada."); }
-else console.log("La bandeja ya estaba vacía.");
+const client = storeFromEnv();
+const user = await findUserOrExit(client, login);
+await client.deleteNamespace(user.id, NS);
+console.log(`Bandeja de desconocidos de ${platform} de "${user.username}" vaciada.`);

@@ -1,8 +1,7 @@
 import { Router } from "express";
-import { allowlist as defaultAllowlist } from "../allowlist.js";
 
 // onChange: se llama cuando cambia la lista (para refrescar el panel en vivo).
-export function createVocabularyRouter({ allowlist = defaultAllowlist, onChange = () => {} } = {}) {
+export function createVocabularyRouter({ allowlist, onChange = () => {} }) {
   const router = Router();
 
   router.get("/allowed", (_, res) => res.json({ words: allowlist.list() }));
