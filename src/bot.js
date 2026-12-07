@@ -67,6 +67,7 @@ export function createWhatsAppBot({ docs, config, chat = defaultChat }) {
     getConfig,
     updateConfig,
     history: createDocHistoryStore(docs, "wa:group-history"),
+    emotionsStore,
     messenger: whatsapp.messenger,
     respond: reply,
     log,
