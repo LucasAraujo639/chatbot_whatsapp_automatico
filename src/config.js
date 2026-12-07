@@ -17,9 +17,9 @@ export const DEFAULTS = {
   provider: {
     baseUrl: "https://opencode.ai/inference/openai/v1",
     apiKey: "",
-    model: "big-pickle",
+    model: "deepseek-v4.1-flash",
     maxTokens: 200,
-    temperature: 0.4, // baja: con modelos chicos, más creatividad = más inventos
+    temperature: 1,
   },
   // Ritmo de envío: mensajes seguidos por respuesta y segundos "escribiendo…" antes de cada uno (al azar entre min y max).
   burst: { min: 1, max: 3 },
