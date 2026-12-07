@@ -1,13 +1,14 @@
 import { useState } from 'react'
 import { usePlatform } from '../platform'
+import { HelpField, SectionHeader } from './Help'
 
 const EMOTIONS = [
-  ['openness', 'Apertura / Confianza'],
-  ['anger', 'Enojo / Fastidio'],
-  ['humor', 'Humor / Complicidad'],
-  ['affection', 'Afecto / Romántico'],
-  ['interest', 'Interés / Curiosidad'],
-  ['energy', 'Energía / Batería social'],
+  ['openness', 'Apertura / Confianza', 'Qué tan abierto y cercano se muestra el bot.', 'Valores altos hacen que el bot comparta más y hable con más confianza; valores bajos lo mantienen más reservado.'],
+  ['anger', 'Enojo / Fastidio', 'Nivel de molestia o distancia en el tono.', 'Valores altos vuelven las respuestas más cortantes o secas; en 0 responde sin fastidio.'],
+  ['humor', 'Humor / Complicidad', 'Qué tanto bromea o sigue chistes en la charla.', 'Valores altos suman más ironía, chistes y complicidad; valores bajos lo mantienen más serio.'],
+  ['affection', 'Afecto / Romántico', 'Nivel de cariño o cercanía afectiva.', 'Controla qué tan cariñoso o romántico responde el bot con esta persona.'],
+  ['interest', 'Interés / Curiosidad', 'Qué tanto repregunta y sigue el tema.', 'Valores altos hacen que el bot muestre más entusiasmo y haga preguntas; valores bajos dan respuestas más breves.'],
+  ['energy', 'Energía / Batería social', 'Nivel de entusiasmo y extensión al responder.', 'Valores altos dan respuestas más activas; valores bajos hacen que conteste más tranquilo o con menos ganas.'],
 ]
 
 // Estilo del bot para un contacto: propio (entrenado con su chat) o el general, notas manuales, memoria y estado emocional.
@@ -84,28 +85,33 @@ export default function ContactStyle({ number, style, notify }) {
       </p>
       {open && (
         <div style={{ marginTop: 8 }}>
-          <label className="f" style={{ marginBottom: 6 }}>
-            Cómo le hablo (notas manuales)
+          <HelpField
+            label="Cómo le hablo (notas manuales)"
+            summary="Indicaciones puntuales sobre cómo tratar a esta persona."
+            help="Escribí reglas o contexto sobre tu relación con este contacto (ej. si es tu jefe y hay que hablarle formal, o un apodo que usás con esa persona)."
+            style={{ marginBottom: 6 }}
+          >
             <textarea
               style={{ minHeight: 75 }}
               value={notes ?? ''}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Ej.: es mi jefe, hablale formal y sin emojis. / Es mi hermana, le digo 'gorda' y somos de joder."
             />
-          </label>
+          </HelpField>
           <div className="row" style={{ marginTop: 6 }}>
             <button className="primary" onClick={saveNotes}>Guardar notas</button>
             {style && <button className="danger" onClick={reset}>Volver al estilo general</button>}
           </div>
 
           <div className="settings-section" style={{ marginTop: 10, paddingTop: 10 }}>
-            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 4 }}>
-              <h4 style={{ margin: 0 }}>Memoria de este contacto</h4>
-              {facts?.length > 0 && <button className="danger" onClick={clearMemory}>Borrar memoria</button>}
-            </div>
-            <p className="hint" style={{ marginBottom: 8 }}>
-              Se actualiza sola cada 8 mensajes con hechos duraderos (ciudad, gustos, club, compras). También podés sumar o quitar datos a mano.
-            </p>
+            <SectionHeader
+              as="h4"
+              title="Memoria de este contacto"
+              summary="Datos importantes que el bot recuerda sobre esta persona."
+              help="Se actualiza sola cada 8 mensajes con hechos duraderos (ciudad, gustos, club, compras). También podés sumar o quitar datos a mano."
+              action={facts?.length > 0 && <button className="danger" onClick={clearMemory}>Borrar memoria</button>}
+              style={{ marginBottom: 8 }}
+            />
             {!facts?.length ? (
               <p className="hint" style={{ marginBottom: 8 }}>Todavía no hay datos guardados de esta persona.</p>
             ) : (
@@ -132,23 +138,28 @@ export default function ContactStyle({ number, style, notify }) {
 
           {emotions && (
             <div className="settings-section" style={{ marginTop: 10, paddingTop: 10 }}>
-              <div className="row" style={{ justifyContent: 'space-between', marginBottom: 4 }}>
-                <h4 style={{ margin: 0 }}>Estado emocional (0–100)</h4>
-                <div className="row" style={{ margin: 0 }}>
-                  <button className="primary" onClick={saveEmotions}>Guardar</button>
-                  <button onClick={resetEmotions}>Reiniciar</button>
-                </div>
-              </div>
-              <p className="hint" style={{ marginBottom: 8 }}>
-                Se actualiza automáticamente en cada mensaje y moldea el tono del bot. Podés ajustarlo a mano si querés.
-              </p>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
-                {EMOTIONS.map(([key, label]) => (
-                  <label key={key} className="f" style={{ minWidth: 0 }}>
-                    <span style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span>{label}</span>
-                      <strong>{emotions[key] ?? 0}</strong>
-                    </span>
+              <SectionHeader
+                as="h4"
+                title="Estado emocional (0–100)"
+                summary="Define cómo se siente el bot con esta persona y ajusta su tono."
+                help="Se actualiza automáticamente en cada mensaje y moldea el tono del bot. Podés ajustarlo a mano si querés."
+                action={
+                  <>
+                    <button className="primary" onClick={saveEmotions}>Guardar</button>
+                    <button onClick={resetEmotions}>Reiniciar</button>
+                  </>
+                }
+                style={{ marginBottom: 8 }}
+              />
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+                {EMOTIONS.map(([key, label, summary, help]) => (
+                  <HelpField
+                    key={key}
+                    label={<>{label} <strong>({emotions[key] ?? 0})</strong></>}
+                    summary={summary}
+                    help={help}
+                    style={{ minWidth: 0 }}
+                  >
                     <input
                       type="range"
                       min="0"
@@ -157,7 +168,7 @@ export default function ContactStyle({ number, style, notify }) {
                       onChange={(e) => setEmotions({ ...emotions, [key]: Number(e.target.value) })}
                       style={{ padding: 0 }}
                     />
-                  </label>
+                  </HelpField>
                 ))}
               </div>
             </div>

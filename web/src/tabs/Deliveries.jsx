@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { usePlatform } from '../platform'
+import { HelpField, HelpInline, SectionHeader } from '../components/Help'
 
 const FILTERS = [['pending', 'Pendientes'], ['sent', 'Enviados'], ['rejected', 'Rechazados']]
 const STATUS_LABEL = { pending: 'pendiente', sent: 'enviado', rejected: 'rechazado' }
@@ -67,28 +68,38 @@ function DeliveryCard({ e, packs, dryRun, connected, notify }) {
 
       {e.status === 'pending' ? (
         <>
-          <div className="row">
+          <div className="row fields">
             {packs.length > 0 && (
-              <label className="f" style={{ maxWidth: 220 }}>
-                Pack
+              <HelpField
+                label="Pack"
+                summary="Elige qué pack del catálogo enviar."
+                help="Al elegir un pack se completa automáticamente su link externo abajo, aunque podés editarlo antes de enviar."
+                style={{ maxWidth: 240 }}
+              >
                 <select value={packId} onChange={(ev) => pickPack(ev.target.value)} disabled={busy}>
                   <option value="">(Link manual)</option>
                   {packs.map((p) => (
                     <option key={p.id} value={p.id}>{p.name}{p.price ? ` · ${p.price}` : ''}</option>
                   ))}
                 </select>
-              </label>
+              </HelpField>
             )}
-            <label className="f">
-              Link externo del pack (editable antes de enviar)
+            <HelpField
+              label="Link externo del pack"
+              summary="Enlace que se le enviará al comprador."
+              help="Podés dejar el link del pack seleccionado o pegarle uno distinto antes de aprobar el envío."
+            >
               <input value={url} onChange={(ev) => setUrl(ev.target.value)} placeholder="https://…" disabled={busy} />
-            </label>
+            </HelpField>
           </div>
-          <div className="row">
-            <label className="f">
-              Mensaje opcional (vacío = usa la plantilla)
+          <div className="row fields">
+            <HelpField
+              label="Mensaje opcional"
+              summary="Texto personalizado para acompañar la entrega."
+              help="Si lo dejás vacío, se usa la plantilla de entrega configurada en el catálogo de packs."
+            >
               <input value={message} onChange={(ev) => setMessage(ev.target.value)} placeholder="Listo! Acá tenés tu pack: {url}" disabled={busy} />
-            </label>
+            </HelpField>
           </div>
           <div className="row" style={{ marginBottom: 0 }}>
             <button
@@ -210,10 +221,11 @@ export default function Deliveries({ s, save, notify }) {
   return (
     <>
       <div className="card">
-        <h2>Comprobantes de MercadoPago</h2>
-        <p className="hint">
-          Cuando alguien manda una captura por Instagram, el bot responde confirmando recepción, pausa ese chat y te deja la captura acá para que la verifiques en MercadoPago antes de aprobar y enviar el link.
-        </p>
+        <SectionHeader
+          title="Comprobantes de MercadoPago"
+          summary="Bandeja de comprobantes recibidos para revisar antes de enviar un pack."
+          help="Cuando alguien manda una captura por Instagram, el bot responde confirmando recepción, pausa ese chat y te deja la captura acá para que la verifiques en MercadoPago antes de aprobar y enviar el link."
+        />
         <nav className="tabs" style={{ marginBottom: 12 }}>
           {FILTERS.map(([k, l]) => (
             <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>
@@ -229,49 +241,71 @@ export default function Deliveries({ s, save, notify }) {
       </div>
 
       <div className="card">
-        <h2>Catálogo de packs y MercadoPago</h2>
-        <p className="hint">
-          El bot solo ve los nombres, precios y tu alias de MercadoPago — nunca ve los links de los packs, así que no puede filtrarlos ni mandarlos sin tu aprobación.
-        </p>
+        <SectionHeader
+          title="Catálogo de packs y MercadoPago"
+          summary="Configura tus packs, precios, alias de cobro y mensajes de entrega."
+          help="El bot solo ve los nombres, precios y tu alias de MercadoPago — nunca ve los links de los packs, así que no puede filtrarlos ni mandarlos sin tu aprobación."
+        />
 
-        <div className="row">
-          <label className="switch">
-            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-            <span />
-          </label>
-          <span>Detectar capturas de comprobantes automáticamente y pausar el chat hasta aprobar</span>
-        </div>
+        <HelpInline
+          label="Detección automática de comprobantes"
+          summary="Pausa el chat y guarda la captura cuando alguien envía un comprobante."
+          help="Cuando está activo, al recibir una captura el bot responde confirmando recepción, pausa ese chat y te deja la imagen arriba para que la apruebes antes de enviar el pack."
+          control={
+            <label className="switch">
+              <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+              <span />
+            </label>
+          }
+        />
 
-        <div className="row">
-          <label className="f">
-            Alias o CVU de MercadoPago
+        <div className="row fields">
+          <HelpField
+            label="Alias o CVU de MercadoPago"
+            summary="Dato de cobro que el bot comparte cuando alguien quiere comprar."
+            help="El bot pasa este alias o CVU a los contactos cuando preguntan dónde transferir."
+          >
             <input value={mercadopago} onChange={(e) => setMercadopago(e.target.value)} placeholder="ej. mi.alias.mp" />
-          </label>
+          </HelpField>
         </div>
 
-        <div className="row">
-          <label className="f">
-            Mensaje automático al recibir una captura
+        <div className="row fields">
+          <HelpField
+            label="Mensaje automático al recibir una captura"
+            summary="Respuesta inmediata cuando alguien envía un comprobante."
+            help="Se envía automáticamente ni bien llega la imagen del comprobante, mientras vos verificás el pago en MercadoPago."
+          >
             <input value={receiptReply} onChange={(e) => setReceiptReply(e.target.value)} />
-          </label>
+          </HelpField>
         </div>
 
-        <div className="row">
-          <label className="f">
-            Plantilla de entrega (usá {'{pack}'} y {'{url}'})
+        <div className="row fields">
+          <HelpField
+            label="Plantilla de entrega"
+            summary="Mensaje con el que se envía el pack cuando aprobás un comprobante."
+            help={<>Usá <code>{'{pack}'}</code> para insertar el nombre del pack y <code>{'{url}'}</code> para el link externo.</>}
+          >
             <input value={deliveryTemplate} onChange={(e) => setDeliveryTemplate(e.target.value)} />
-          </label>
+          </HelpField>
         </div>
 
-        <div className="row">
-          <label className="f">
-            Mensaje aparte después del pack (opcional; dejalo vacío para no enviarlo)
+        <div className="row fields">
+          <HelpField
+            label="Mensaje aparte después del pack (opcional)"
+            summary="Segundo mensaje automático que se envía luego del link."
+            help="Si querés sumar un cierre o saludo después de entregar el link, escribilo acá. Dejalo vacío para no enviarlo."
+          >
             <input value={deliveryFollowUp} onChange={(e) => setDeliveryFollowUp(e.target.value)} placeholder="que lo disfrutes mucho bb 🔥 después contame qué te pareció" />
-          </label>
+          </HelpField>
         </div>
 
         <div className="settings-section">
-          <h3>Packs configurados</h3>
+          <SectionHeader
+            as="h3"
+            title="Packs configurados"
+            summary="Lista de packs disponibles con su precio y link privado de entrega."
+            help="El bot solo conoce el nombre y el precio para responder consultas. El link externo queda guardado aparte y solo se envía cuando vos aprobás la entrega."
+          />
           {draftPacks.length === 0 && <p className="hint">Todavía no cargaste packs.</p>}
           {draftPacks.map((p) => (
             <div key={p.id} className="row" style={{ justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--line)' }}>
@@ -282,19 +316,29 @@ export default function Deliveries({ s, save, notify }) {
               <button className="danger" onClick={() => removePack(p.id)}>Quitar</button>
             </div>
           ))}
-          <div className="row" style={{ marginTop: 10 }}>
-            <label className="f">
-              Nombre del pack
+          <div className="row fields" style={{ marginTop: 10 }}>
+            <HelpField
+              label="Nombre del pack"
+              summary="Nombre con el que el bot ofrece este pack."
+              help="Este nombre es visible para el bot cuando informa tu catálogo."
+            >
               <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Pack básico" />
-            </label>
-            <label className="f" style={{ maxWidth: 160 }}>
-              Precio (ARS)
+            </HelpField>
+            <HelpField
+              label="Precio (ARS)"
+              summary="Precio que informa el bot."
+              help="Valor que el bot comunica cuando le preguntan cuánto sale este pack."
+              style={{ maxWidth: 180 }}
+            >
               <input value={newPrice} onChange={(e) => setNewPrice(e.target.value)} placeholder="$5000" />
-            </label>
-            <label className="f">
-              Link externo
+            </HelpField>
+            <HelpField
+              label="Link externo"
+              summary="URL privada del pack que se manda al aprobar."
+              help="El bot nunca ve ni comparte este link por su cuenta; solo se envía cuando vos aprobás la entrega."
+            >
               <input value={newUrl} onChange={(e) => setNewUrl(e.target.value)} placeholder="https://…" />
-            </label>
+            </HelpField>
             <button onClick={addPack} style={{ alignSelf: 'flex-end' }}>Agregar pack</button>
           </div>
         </div>
@@ -305,21 +349,31 @@ export default function Deliveries({ s, save, notify }) {
       </div>
 
       <div className="card">
-        <h2>Envío manual</h2>
-        <p className="hint">Para mandar un pack directo a un contacto de Instagram sin esperar una captura.</p>
-        <div className="row">
-          <label className="f">
-            Contacto
+        <SectionHeader
+          title="Envío manual"
+          summary="Envía un pack directamente a un contacto sin esperar un comprobante."
+          help="Sirve para mandar un pack directo por DM a un contacto de Instagram sin que haya enviado una captura previa."
+        />
+        <div className="row fields">
+          <HelpField
+            label="Contacto"
+            summary="Persona de Instagram que recibirá el pack."
+            help="Solo aparecen los contactos que ya están agregados en tu lista de Contactos de Instagram."
+          >
             <select value={manualContact} onChange={(e) => setManualContact(e.target.value)}>
               <option value="">Elegí un contacto…</option>
               {(s.config.contacts || []).map((c) => (
                 <option key={c.number} value={c.number}>{c.username ? `@${c.username}` : c.name || c.number}</option>
               ))}
             </select>
-          </label>
+          </HelpField>
           {packs.length > 0 && (
-            <label className="f" style={{ maxWidth: 220 }}>
-              Pack
+            <HelpField
+              label="Pack"
+              summary="Completa el link automáticamente desde tu catálogo."
+              help="Opcional: elegí un pack guardado para rellenar su link, o dejalo en Link manual."
+              style={{ maxWidth: 240 }}
+            >
               <select value={manualPackId} onChange={(e) => {
                 setManualPackId(e.target.value)
                 const p = packs.find((x) => x.id === e.target.value)
@@ -328,12 +382,15 @@ export default function Deliveries({ s, save, notify }) {
                 <option value="">(Link manual)</option>
                 {packs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
-            </label>
+            </HelpField>
           )}
-          <label className="f">
-            Link externo
+          <HelpField
+            label="Link externo"
+            summary="Enlace que se enviará por DM."
+            help="URL del pack que le va a llegar al contacto elegido."
+          >
             <input value={manualUrl} onChange={(e) => setManualUrl(e.target.value)} placeholder="https://…" />
-          </label>
+          </HelpField>
         </div>
         <button className="primary" disabled={manualBusy || (!dryRun && !connected)} onClick={sendManual}>
           Enviar pack ahora

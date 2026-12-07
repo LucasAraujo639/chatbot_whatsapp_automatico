@@ -1,5 +1,8 @@
 import { useState } from 'react'
 import { api } from '../api'
+import { HelpField, SectionHeader } from '../components/Help'
+
+const RECOMMENDED_MODEL = 'deepseek-v4.1-flash'
 
 const PRESETS = [
   ['OpenCode Zen', 'https://opencode.ai/inference/openai/v1'],
@@ -26,33 +29,80 @@ export default function Model({ s, save, notify }) {
 
   return (
     <div className="card">
-      <h2>Modelo de IA</h2>
-      <p className="hint">Sirve cualquier API compatible con OpenAI. Para probar uno gratis, elegí un modelo cuyo nombre termine en <code>-free</code> en OpenCode Zen (necesitás la API key de tu cuenta en opencode.ai/console), o usá OpenRouter/Groq/Ollama.</p>
+      <SectionHeader
+        title="Modelo de IA"
+        summary="Configura el proveedor y el modelo de inteligencia artificial que genera las respuestas."
+        help={<>Sirve cualquier API compatible con OpenAI (OpenCode Zen, OpenRouter, Groq u Ollama). Recomendado: <code>{RECOMMENDED_MODEL}</code>. Esta configuración es compartida entre WhatsApp e Instagram.</>}
+      />
       <div className="row">
         {PRESETS.map(([n, u]) => <button key={n} onClick={() => set('baseUrl', u)}>{n}</button>)}
       </div>
-      <div className="row"><label className="f">URL base<input value={p.baseUrl} onChange={(e) => set('baseUrl', e.target.value)} /></label></div>
-      <div className="row"><label className="f">API key<input type="password" value={p.apiKey} placeholder="pegá tu key" onChange={(e) => set('apiKey', e.target.value)} /></label></div>
-      <div className="row">
-        <label className="f">Modelo<input list="models" value={p.model} onChange={(e) => set('model', e.target.value)} />
+      <div className="row fields">
+        <HelpField
+          label="URL base"
+          summary="Dirección de la API del proveedor de IA."
+          help="Podés elegir uno de los accesos rápidos de arriba (OpenCode Zen, OpenRouter, Groq u Ollama) o pegar cualquier endpoint compatible con OpenAI."
+        >
+          <input value={p.baseUrl} onChange={(e) => set('baseUrl', e.target.value)} />
+        </HelpField>
+      </div>
+      <div className="row fields">
+        <HelpField
+          label="API key"
+          summary="Clave privada de tu cuenta en el proveedor de IA."
+          help="Necesaria para autenticar las llamadas al modelo. Se guarda en el servidor y se usa para generar todas las respuestas."
+        >
+          <input type="password" value={p.apiKey} placeholder="pegá tu key" onChange={(e) => set('apiKey', e.target.value)} />
+        </HelpField>
+      </div>
+      <div className="row fields">
+        <HelpField
+          label="Modelo"
+          summary="Nombre del modelo de IA que redacta las respuestas."
+          help={<>Tocá “Listar modelos” para ver los disponibles en tu proveedor. Recomendado: <code>{RECOMMENDED_MODEL}</code>.</>}
+        >
+          <input list="models" value={p.model} onChange={(e) => set('model', e.target.value)} />
           <datalist id="models">{models.map((m) => <option key={m} value={m} />)}</datalist>
-        </label>
-        <button onClick={load}>Listar modelos</button>
+        </HelpField>
+        <button style={{ alignSelf: 'flex-end' }} onClick={load}>Listar modelos</button>
       </div>
-      {models.length > 0 && <div className="chips">{models.map((m) => <button key={m} className={m === p.model ? 'primary' : ''} onClick={() => set('model', m)}>{m}</button>)}</div>}
-      <div className="row">
-        <label className="f">Largo máximo de respuesta (tokens)<input type="number" value={p.maxTokens} onChange={num('maxTokens')} /></label>
-        <label className="f">Creatividad (0–1.5)<input type="number" step="0.1" value={p.temperature} onChange={num('temperature')} /></label>
+      {models.length > 0 && (
+        <div className="chips">
+          {models.map((m) => (
+            <button key={m} className={m === p.model ? 'primary' : ''} onClick={() => set('model', m)}>
+              {m}{m === RECOMMENDED_MODEL ? ' · Recomendado' : ''}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="row fields">
+        <HelpField
+          label="Largo máximo de respuesta (tokens)"
+          summary="Limita qué tan largas pueden ser las respuestas del bot."
+          help={<>Por defecto: <b>200</b> tokens. Con pocos tokens la respuesta se corta, y algunos modelos gastan tokens “pensando”.</>}
+        >
+          <input type="number" value={p.maxTokens} onChange={num('maxTokens')} />
+        </HelpField>
+        <HelpField
+          label="Creatividad (0–1.5)"
+          summary="Controla qué tan variadas o predecibles son las respuestas."
+          help={<>Por defecto: <b>1</b>. Valores bajos hacen respuestas más estables; valores altos las vuelven más espontáneas y variadas.</>}
+        >
+          <input type="number" step="0.1" value={p.temperature} onChange={num('temperature')} />
+        </HelpField>
       </div>
-      <p className="hint">Recomendado para que no invente: creatividad <b>0.3–0.5</b> y largo <b>200</b> o más (con pocos tokens la respuesta se corta, y algunos modelos gastan tokens “pensando”).</p>
       <div className="big">
-        <div>
-          <h2>Control de vocabulario</h2>
-          <p className="hint" style={{ margin: 0 }}>Si la respuesta usa palabras que nunca escribís (ej. “Holuu”), la rehace hasta {guard.maxRetries} veces; si no lo logra, no envía nada y te avisa en el Panel. Necesita haber entrenado el estilo.</p>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <SectionHeader
+            title="Control de vocabulario"
+            summary="Evita que el bot use palabras que vos nunca escribirías."
+            help={`Si la respuesta usa palabras que nunca escribís (ej. “Holuu”), la rehace hasta ${guard.maxRetries} veces; si no lo logra, no envía nada y te avisa en el Panel. Necesita haber entrenado el estilo.`}
+            compact
+          />
         </div>
         <label className="switch"><input type="checkbox" checked={guard.enabled} onChange={(e) => setGuard({ ...guard, enabled: e.target.checked })} /><span /></label>
       </div>
-      <div className="row">
+      <div className="row" style={{ marginTop: 10 }}>
         <button className="primary" onClick={() => save({ provider: p, guard })}>Guardar</button>
         <button onClick={test}>Probar conexión</button>
       </div>

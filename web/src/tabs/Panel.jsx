@@ -1,6 +1,7 @@
 import { QRCodeSVG } from 'qrcode.react'
 import { usePlatform } from '../platform'
 import AllowWords from '../components/AllowWords'
+import { SectionHeader } from '../components/Help'
 
 const KIND = { in: 'recibido', out: 'enviado', dry: 'simulado', alert: 'alerta', info: 'info', error: 'error' }
 
@@ -12,39 +13,52 @@ export default function Panel({ s, save, notify, applyConfig }) {
     <>
       {platform === 'instagram' && s.connection !== 'open' && (
         <div className="card">
-          <h2>Conectar Instagram</h2>
-          <p className="hint">{s.error ? `No se pudo conectar: ${s.error}. ` : ''}Cargá el token de acceso, el app secret y el verify token en Ajustes → Conexión con Instagram, y suscribí el webhook en tu app de Meta.</p>
+          <SectionHeader
+            title="Conectar Instagram"
+            summary="Vincula tu cuenta profesional de Instagram para recibir y responder mensajes."
+            help={`${s.error ? `No se pudo conectar: ${s.error}. ` : ''}Cargá el token de acceso, el app secret y el verify token en Ajustes → Conexión con Instagram, y suscribí el webhook en tu app de Meta.`}
+            compact
+          />
         </div>
       )}
       {platform === 'whatsapp' && s.connection !== 'open' && (
         <div className="card">
-          <h2>Conectar WhatsApp</h2>
+          <SectionHeader
+            title="Conectar WhatsApp"
+            summary="Vincula tu cuenta de WhatsApp escaneando el código QR."
+            help="En el celular: WhatsApp → Dispositivos vinculados → Vincular un dispositivo, y escaneá este código."
+          />
           {s.connection === 'qr' && s.qr ? (
-            <>
-              <p className="hint">En el celular: WhatsApp → Dispositivos vinculados → Vincular un dispositivo, y escaneá este código.</p>
-              <div className="qr"><QRCodeSVG value={s.qr} size={240} /></div>
-            </>
+            <div className="qr"><QRCodeSVG value={s.qr} size={240} /></div>
           ) : <p className="hint">Esperando que el servidor genere el QR…</p>}
         </div>
       )}
 
       <div className="card">
         <div className={'big ' + (dry ? 'safe' : 'live')}>
-          <div>
-            <h2>{dry ? 'Modo prueba' : 'Modo real: el bot ENVÍA mensajes'}</h2>
-            <p className="hint" style={{ margin: 0 }}>{dry ? 'Las respuestas se muestran acá abajo pero no se mandan.' : 'Las respuestas se envían a los contactos activados.'}</p>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <SectionHeader
+              title={dry ? 'Modo prueba' : 'Modo real: el bot ENVÍA mensajes'}
+              summary={dry ? 'Sirve para probar el bot sin enviar mensajes reales.' : 'El bot envía respuestas reales a tus contactos activados.'}
+              help={dry ? 'En modo prueba las respuestas se muestran abajo en Actividad pero no se mandan a ningún contacto.' : 'En modo real todas las respuestas generadas se envían de verdad a los contactos activados.'}
+              compact
+            />
           </div>
           <button className={dry ? 'primary' : 'danger'} onClick={() => save({ dryRun: !dry }, dry ? 'Modo real activado' : 'Modo prueba activado')}>
             {dry ? 'Pasar a modo real' : 'Volver a prueba'}
           </button>
         </div>
         <div className="big">
-          <div>
-            <h2>{c.paused ? 'Bot en pausa' : 'Bot activo'}</h2>
-            <p className="hint" style={{ margin: 0 }}>{c.paused ? 'No responde a nadie hasta que lo reanudes.' : 'Responde a los contactos activados.'}</p>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <SectionHeader
+              title={c.paused ? 'Bot en pausa' : 'Bot activo'}
+              summary={c.paused ? 'Detiene las respuestas automáticas para todos los contactos.' : 'Responde automáticamente a los contactos activados.'}
+              help={c.paused ? 'Mientras está en pausa no responde a nadie hasta que lo reanudes.' : 'Cuando está activo contesta únicamente a los contactos y grupos que tengas habilitados.'}
+              compact
+            />
           </div>
           <button className={c.paused ? 'primary' : ''} onClick={() => save({ paused: !c.paused }, c.paused ? 'Reanudado' : 'Pausado')}>
-            {c.paused ? '▶ Reanudar' : '⏸ Pausar todo'}
+            {c.paused ? 'Reanudar' : 'Pausar todo'}
           </button>
         </div>
         {c.contacts.filter((x) => x.paused).map((x) => (
@@ -68,7 +82,11 @@ export default function Panel({ s, save, notify, applyConfig }) {
       </div>
 
       <div className="card">
-        <h2>Actividad</h2>
+        <SectionHeader
+          title="Actividad"
+          summary="Registro en vivo de mensajes recibidos, enviados, simulados y alertas."
+          help="Acá ves en tiempo real todo lo que hace el bot: mensajes entrantes, respuestas enviadas o simuladas, avisos por temas sensibles y palabras detectadas por el control de vocabulario que podés aprobar con “+ Permitir”."
+        />
         <div className="log">
           {s.log.length === 0 && <p className="hint">Todavía no hay mensajes.</p>}
           {[...s.log].reverse().map((l, i) => (

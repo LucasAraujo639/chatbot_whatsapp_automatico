@@ -1,3 +1,5 @@
+import { SectionHeader } from './Help'
+
 // Selector visual de estilo de escritura: 3 capturas de ejemplo de chat (informal, equilibrado, formal).
 // Al tocar cualquier ejemplo se guarda ese estilo para la plataforma activa.
 
@@ -44,8 +46,11 @@ export default function ReplyStylePicker({ value = 'informal', onChange }) {
   const active = STYLES.some((x) => x.id === value) ? value : 'informal'
   return (
     <div className="card">
-      <h2>Cambiar estilo de escritura</h2>
-      <p className="hint">Tocá el ejemplo de chat que más se parezca a cómo querés que escriba el bot.</p>
+      <SectionHeader
+        title="Cambiar estilo de escritura"
+        summary="Define el tono general con el que escribe el bot (informal, equilibrado o formal)."
+        help="Tocá el ejemplo de chat que más se parezca a cómo querés que escriba el bot. Este ajuste aplica a la plataforma activa y se combina con tu estilo entrenado."
+      />
       <div className="style-grid" role="radiogroup" aria-label="Estilo de escritura">
         {STYLES.map((st) => {
           const selected = active === st.id

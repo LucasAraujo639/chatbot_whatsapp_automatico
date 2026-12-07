@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import ContactStyle from '../components/ContactStyle'
+import { HelpField, SectionHeader } from '../components/Help'
 import { api } from '../api'
 import { cleanNumber, isValidNumber } from '../lib/phone'
 
@@ -47,13 +48,28 @@ export default function Contacts({ s, save, notify }) {
   return (
     <>
     <div className="card">
-      <h2>Contactos a los que responde el bot</h2>
-      <p className="hint">Solo responde a los que estén activados. Número con código de país, sin + (ej. 5491122334455). Los nuevos arrancan desactivados. Si algo no responde, usá “Verificar” (necesita WhatsApp conectado) y mirá el log de Actividad: ahí aparece el número real de quien te escribe.</p>
-      <div className="row">
-        <label className="f">Número<input value={number} onChange={(e) => setNumber(e.target.value)} placeholder="5491122334455" inputMode="numeric" /></label>
-        <label className="f">Nombre (opcional)<input value={name} onChange={(e) => setName(e.target.value)} /></label>
-        <button onClick={() => verify(number)} disabled={!connected || !typed || checking === typed} title={connected ? '' : 'Conectá WhatsApp primero'}>Verificar</button>
-        <button className="primary" onClick={add}>Agregar</button>
+      <SectionHeader
+        title="Contactos a los que responde el bot"
+        summary="Lista de personas de WhatsApp a las que el bot tiene permiso para contestar."
+        help="Solo responde a los que estén activados. Número con código de país, sin + (ej. 5491122334455). Los nuevos arrancan desactivados. Si algo no responde, usá “Verificar” (necesita WhatsApp conectado) y mirá el log de Actividad: ahí aparece el número real de quien te escribe."
+      />
+      <div className="row fields">
+        <HelpField
+          label="Número"
+          summary="Número de WhatsApp del contacto con código de país."
+          help="Ingresá solo dígitos con código de país, sin + ni 0 inicial (ej. 5491122334455). Podés usar “Verificar” para comprobar si existe en WhatsApp."
+        >
+          <input value={number} onChange={(e) => setNumber(e.target.value)} placeholder="5491122334455" inputMode="numeric" />
+        </HelpField>
+        <HelpField
+          label="Nombre (opcional)"
+          summary="Nombre para identificar más fácil al contacto en el panel."
+          help="Solo se muestra en tu lista de contactos y en el selector de entrenamiento por contacto."
+        >
+          <input value={name} onChange={(e) => setName(e.target.value)} />
+        </HelpField>
+        <button style={{ alignSelf: 'flex-end' }} onClick={() => verify(number)} disabled={!connected || !typed || checking === typed} title={connected ? '' : 'Conectá WhatsApp primero'}>Verificar</button>
+        <button className="primary" style={{ alignSelf: 'flex-end' }} onClick={add}>Agregar</button>
       </div>
       {checks[typed] && typed && <p className={'hint check ' + checks[typed].cls}>{checks[typed].text}</p>}
       {contacts.length === 0 && <p className="hint">No hay contactos todavía.</p>}
@@ -85,8 +101,11 @@ export default function Contacts({ s, save, notify }) {
     </div>
 
     <div className="card">
-      <h2>Grupos</h2>
-      <p className="hint">Los grupos que agregaste en Ajustes → Configuración de Grupos. Activalos o desactivalos acá igual que a un contacto; ahí se configura cada cuántos minutos habla el bot y se agregan o quitan grupos.</p>
+      <SectionHeader
+        title="Grupos"
+        summary="Activa o desactiva el bot en los grupos de WhatsApp que agregaste."
+        help="Los grupos que agregaste en Ajustes → Configuración de Grupos. Activalos o desactivalos acá igual que a un contacto; ahí se configura cada cuántos minutos habla el bot y se agregan o quitan grupos."
+      />
       {groups.list.length === 0 && <p className="hint">No agregaste grupos todavía.</p>}
       {groups.list.map((g) => (
         <div className="big" key={g.id}>

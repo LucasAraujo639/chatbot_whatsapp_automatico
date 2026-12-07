@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from 'react'
 import { usePlatform } from '../platform'
+import { HelpField, SectionHeader } from '../components/Help'
 
 // "Agendar" en WhatsApp guarda el número en la agenda del teléfono; en Instagram lo suma a Contactos de Instagram.
 const TEXT = {
@@ -175,15 +176,24 @@ function Entry({ e, s, notify }) {
       )}
 
       {saving && e.status !== 'saved' && (
-        <div className="row" style={{ marginTop: 10, marginBottom: 0, alignItems: 'flex-end' }}>
-          <label className="f">{t.nameLabel}<input value={name} autoFocus onChange={(ev) => setName(ev.target.value)} placeholder={t.namePh} /></label>
+        <div className="row fields" style={{ marginTop: 10, marginBottom: 0 }}>
+          <HelpField
+            label={t.nameLabel}
+            summary="Nombre con el que se guardará esta persona."
+            help={isWhatsApp
+              ? 'Este nombre se guarda en tu agenda de WhatsApp para reconocer a la persona.'
+              : 'Este nombre se guarda en tus Contactos de Instagram y habilita al bot para contestarle.'}
+          >
+            <input value={name} autoFocus onChange={(ev) => setName(ev.target.value)} placeholder={t.namePh} />
+          </HelpField>
           <button
             className="primary"
+            style={{ alignSelf: 'flex-end' }}
             disabled={busy || (isWhatsApp && !connected) || !e.number || !name.trim()}
             title={!e.number ? `${platformName} no dio el número real de este chat` : connected || !isWhatsApp ? '' : 'Conectá WhatsApp primero'}
             onClick={() => run(() => api(path(e.id) + '/save-contact', 'POST', { name }), t.ok)}
           >{t.confirm}</button>
-          <button disabled={busy} onClick={() => setSaving(false)}>Cancelar</button>
+          <button style={{ alignSelf: 'flex-end' }} disabled={busy} onClick={() => setSaving(false)}>Cancelar</button>
         </div>
       )}
       {saving && !e.number && <p className="hint" style={{ marginTop: 6 }}>{platformName} no dio el número real de este chat: no se puede agendar.</p>}
@@ -220,30 +230,71 @@ function Greeter({ notify }) {
 
   return (
     <section className="settings-section">
-      <h3>Asistente de bienvenida</h3>
-      <p className="hint">No usa tus chats exportados: aprende solo de lo que pongas acá. <b>Instrucciones</b>: quién sos, qué ofrecés, tono, qué nunca decir. <b>Reglas</b>: “si te dicen esto → respondé así”; el modelo toma la regla más parecida al mensaje y adapta la respuesta. Guardá y probá hasta que conteste como querés.</p>
-      <label className="f">Instrucciones
+      <SectionHeader
+        as="h3"
+        title="Asistente de bienvenida"
+        summary="Configura cómo responde la IA a personas desconocidas."
+        help={
+          <>
+            No usa tus chats exportados: aprende solo de lo que pongas acá. <b>Instrucciones</b>: quién sos, qué ofrecés, tono, qué nunca decir. <b>Reglas</b>: “si te dicen esto → respondé así”; el modelo toma la regla más parecida al mensaje y adapta la respuesta. Guardá y probá hasta que conteste como querés.
+          </>
+        }
+      />
+      <HelpField
+        label="Instrucciones"
+        summary="Describe quién sos, tu tono y qué puede o no decir el asistente."
+        help="Todo lo que pongas acá guía al asistente de bienvenida cuando le escribe alguien nuevo (quién sos, qué ofrecés, tono y límites)."
+      >
         <textarea style={{ minHeight: 120 }} value={g.instructions} onChange={(e) => setG({ ...g, instructions: e.target.value })}
           placeholder="Ej: Soy Lucas, programador freelance. Respondé amable y corto. Si preguntan precios, decí que paso presupuesto por acá. Nunca des mi dirección." />
-      </label>
-      <h4>Reglas</h4>
+      </HelpField>
+      <SectionHeader
+        as="h4"
+        title="Reglas"
+        summary="Ejemplos concretos de pregunta y respuesta para guiar al asistente."
+        help="Cada regla indica un mensaje típico (“Si te dicen…”) y cómo responderlo (“Respondé…”). El modelo toma la regla más parecida al mensaje y adapta la respuesta."
+        style={{ marginTop: 14 }}
+      />
       {g.rules.length === 0 && <p className="hint">Sin reglas todavía.</p>}
       {g.rules.map((r, i) => (
-        <div className="row" key={i}>
-          <label className="f">Si te dicen…<input value={r.when} onChange={(e) => setRule(i, 'when', e.target.value)} placeholder="¿Cuánto cobrás una página web?" /></label>
-          <label className="f">Respondé…<input value={r.reply} onChange={(e) => setRule(i, 'reply', e.target.value)} placeholder="Depende de lo que necesites, contame un poco y te paso presupuesto" /></label>
-          <button className="danger" onClick={() => setG({ ...g, rules: g.rules.filter((_, j) => j !== i) })}>×</button>
+        <div className="row fields" key={i}>
+          <HelpField
+            label="Si te dicen…"
+            summary="Ejemplo de consulta o mensaje que podría mandar un desconocido."
+            help="Escribí una pregunta o frase típica que suelen mandarte personas nuevas."
+          >
+            <input value={r.when} onChange={(e) => setRule(i, 'when', e.target.value)} placeholder="¿Cuánto cobrás una página web?" />
+          </HelpField>
+          <HelpField
+            label="Respondé…"
+            summary="Cómo querés que conteste el asistente en ese caso."
+            help="El modelo toma esta respuesta como referencia y la adapta al mensaje real de la persona."
+          >
+            <input value={r.reply} onChange={(e) => setRule(i, 'reply', e.target.value)} placeholder="Depende de lo que necesites, contame un poco y te paso presupuesto" />
+          </HelpField>
+          <button className="danger" style={{ alignSelf: 'flex-end' }} onClick={() => setG({ ...g, rules: g.rules.filter((_, j) => j !== i) })}>×</button>
         </div>
       ))}
       <div className="row">
         <button onClick={() => setG({ ...g, rules: [...g.rules, { when: '', reply: '' }] })}>+ Regla</button>
         <button className="primary" onClick={saveG}>Guardar asistente</button>
       </div>
-      <h4>Probar</h4>
-      <p className="hint">Usa lo guardado (guardá antes de probar).</p>
-      <div className="row">
-        <label className="f">Mensaje de un desconocido<input value={testText} onChange={(e) => setTestText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && test()} placeholder="Hola, me pasaron tu número por un trabajo" /></label>
-        <button disabled={testing || !testText.trim()} onClick={test}>{testing ? 'Generando…' : 'Probar'}</button>
+      <SectionHeader
+        as="h4"
+        title="Probar"
+        summary="Simula un mensaje de un desconocido para ver cómo respondería el asistente."
+        help="Usa las instrucciones y reglas guardadas (acordate de tocar “Guardar asistente” antes de probar)."
+        style={{ marginTop: 14 }}
+      />
+      <div className="row fields">
+        <HelpField
+          label="Mensaje de un desconocido"
+          summary="Escribí un mensaje de prueba para ver la respuesta generada."
+          help="Simula lo que te escribiría alguien que no tenés agendado y te muestra qué contestaría el asistente."
+        >
+          <input value={testText} onChange={(e) => setTestText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && test()} placeholder="Hola, me pasaron tu número por un trabajo" />
+        </HelpField>
+        <button style={{ alignSelf: 'flex-end' }} disabled={testing || !testText.trim()} onClick={test}>{testing ? 'Generando…' : 'Probar'}</button>
       </div>
       {testReply && <div className="chat" style={{ height: 'auto' }}><div className="bubble contact">{testText}</div><div className="bubble bot">{testReply}</div></div>}
     </section>
@@ -256,14 +307,25 @@ function Settings({ cfg, save, notify }) {
   return (
     <>
       <section className="settings-section">
-        <h3>Respuesta a los que aceptes</h3>
+        <SectionHeader
+          as="h3"
+          title="Respuesta a los que aceptes"
+          summary="Elige si responder a desconocidos con un texto fijo o con el asistente de IA."
+          help="Podés enviar siempre el mismo mensaje de bienvenida o dejar que el asistente de IA redacte una respuesta adaptada a lo que escribió la persona."
+        />
         <div className="row">
           <label><input type="radio" checked={cfg.mode === 'fixed'} onChange={() => save({ unknownInbox: { mode: 'fixed' } })} /> Siempre el mismo mensaje</label>
           <label><input type="radio" checked={cfg.mode === 'ai'} onChange={() => save({ unknownInbox: { mode: 'ai' } })} /> Generado por el asistente de bienvenida</label>
         </div>
         {cfg.mode === 'fixed' && (
           <>
-            <textarea style={{ minHeight: 80 }} value={fixedText} onChange={(e) => setFixedText(e.target.value)} />
+            <HelpField
+              label="Mensaje fijo"
+              summary="Texto que se propone enviar cuando aceptás a un desconocido."
+              help="Cada vez que aceptes a alguien en la bandeja, se va a precargar este mensaje (igual podés editarlo antes de enviarlo)."
+            >
+              <textarea style={{ minHeight: 80 }} value={fixedText} onChange={(e) => setFixedText(e.target.value)} />
+            </HelpField>
             <div className="row" style={{ marginTop: 10 }}><button className="primary" disabled={!fixedText.trim()} onClick={() => save({ unknownInbox: { fixedText } })}>Guardar mensaje</button></div>
           </>
         )}
@@ -284,21 +346,32 @@ export default function Unknown({ s, save, notify }) {
 
   return (
     <div className="card">
-      <div className="row" style={{ justifyContent: 'space-between' }}>
-        <h2 style={{ margin: 0 }}>{settings ? 'Desconocidos · Ajustes' : 'Desconocidos'}</h2>
-        <div className="row" style={{ margin: 0 }}>
-          <label className="switch" title="Detectar desconocidos"><input type="checkbox" checked={cfg.enabled} onChange={(e) => save({ unknownInbox: { enabled: e.target.checked } })} /><span /></label>
-          <button className={'gear' + (settings ? ' on' : '')} title={settings ? 'Volver a la bandeja' : 'Ajustes: respuesta y asistente de bienvenida'} aria-label="Ajustes" aria-pressed={settings} onClick={() => setSettings(!settings)}>
-            {settings ? '✕' : '⚙'}
-          </button>
-        </div>
-      </div>
+      <SectionHeader
+        title={settings ? 'Desconocidos · Ajustes' : 'Desconocidos'}
+        summary={settings
+          ? 'Configura qué responde el bot cuando aceptás a una persona nueva.'
+          : 'Bandeja para revisar y aprobar mensajes de personas que no tenés en tus contactos.'}
+        help={settings ? (
+          'Acá elegís si al aceptar un desconocido se usa un mensaje fijo o el asistente de bienvenida con IA, y podés entrenar sus instrucciones y reglas.'
+        ) : (
+          <>
+            Gente que te escribe sin estar en {t.where}. No se les contesta nada hasta que aceptes. Después del primer mensaje se guardan hasta 5 más, que podés contestar desde acá (generado o escrito por vos) desde <b>Respondidos</b>; tocá un chat para expandirlo. Marcá <b>Listo</b> en un respondido para darlo por terminado: pasa a <b>Listos</b>, queda compacto y aunque vuelva a escribir no pide respuesta. Qué se les manda al aceptar se configura en la rueda ⚙.{s.config.dryRun && ' Modo prueba activo: al aceptar no se envía, solo queda en el log.'}
+          </>
+        )}
+        action={
+          <>
+            <label className="switch" title="Detectar desconocidos"><input type="checkbox" checked={cfg.enabled} onChange={(e) => save({ unknownInbox: { enabled: e.target.checked } })} /><span /></label>
+            <button className={'gear' + (settings ? ' on' : '')} title={settings ? 'Volver a la bandeja' : 'Ajustes: respuesta y asistente de bienvenida'} aria-label="Ajustes" aria-pressed={settings} onClick={() => setSettings(!settings)}>
+              {settings ? '✕' : '⚙'}
+            </button>
+          </>
+        }
+      />
 
       {settings ? (
         <Settings cfg={cfg} save={save} notify={notify} />
       ) : (
         <>
-          <p className="hint">Gente que te escribe sin estar en {t.where}. No se les contesta nada hasta que aceptes. Después del primer mensaje se guardan hasta 5 más, que podés contestar desde acá (generado o escrito por vos) desde <b>Respondidos</b>; tocá un chat para expandirlo. Marcá <b>Listo</b> en un respondido para darlo por terminado: pasa a <b>Listos</b>, queda compacto y aunque vuelva a escribir no pide respuesta. Qué se les manda al aceptar se configura en la rueda ⚙.{s.config.dryRun && ' Modo prueba activo: al aceptar no se envía, solo queda en el log.'}</p>
           <nav className="tabs">
             {filtersOf(t).map(([k, l]) => <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{l} ({count(k)})</button>)}
           </nav>

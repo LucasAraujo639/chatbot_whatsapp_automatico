@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api } from '../api'
 import ContactStyle from './ContactStyle'
+import { HelpField, SectionHeader } from './Help'
 
 // Ajustes de grupos: reglas propias, aparte de las de contactos.
 // El bot habla como máximo una vez cada X minutos y contesta lo que se dijo en ese tiempo.
@@ -26,16 +27,34 @@ export default function GroupSettings({ s, save, notify }) {
 
   return (
     <div className="card">
-      <h2>Configuración de Grupos</h2>
-      <p className="hint">En los grupos el bot funciona distinto que con los contactos: habla como máximo <b>un mensaje cada X minutos</b> y en ese mensaje contesta lo que se dijo mientras tanto. Si escribís vos en el grupo, cuenta como su turno y vuelve a esperar X minutos. No manda seguimientos. Los temas sensibles y el modo prueba se respetan igual.</p>
-      <div className="row">
-        <label className="f" style={{ maxWidth: 260 }}>Un mensaje cada (minutos)
+      <SectionHeader
+        title="Configuración de Grupos"
+        summary="Controla cada cuánto puede participar el bot en grupos de WhatsApp."
+        help={
+          <>
+            En los grupos el bot funciona distinto que con los contactos: habla como máximo <b>un mensaje cada X minutos</b> y en ese mensaje contesta lo que se dijo mientras tanto. Si escribís vos en el grupo, cuenta como su turno y vuelve a esperar X minutos. No manda seguimientos. Los temas sensibles y el modo prueba se respetan igual.
+          </>
+        }
+      />
+      <div className="row fields">
+        <HelpField
+          label="Un mensaje cada (minutos)"
+          summary="Intervalo mínimo entre cada intervención del bot en un grupo."
+          help="El bot lee lo que se habló en el grupo y contesta como máximo una vez cada esta cantidad de minutos. Si escribís vos, el contador vuelve a empezar."
+          style={{ maxWidth: 320 }}
+        >
           <input type="number" min="1" value={intervalMin} onChange={(e) => setIntervalMin(Number(e.target.value))} />
-        </label>
-        <button className="primary" onClick={saveInterval}>Guardar</button>
+        </HelpField>
+        <button className="primary" style={{ alignSelf: 'flex-end' }} onClick={saveInterval}>Guardar</button>
       </div>
 
-      <h3 style={{ marginTop: 16 }}>Grupos donde responde</h3>
+      <SectionHeader
+        as="h3"
+        title="Grupos donde responde"
+        summary="Lista de grupos agregados donde podés habilitar o pausar al bot."
+        help="Los grupos que agregues arrancan desactivados. Podés activarlos acá o desde la pestaña Contactos, y también entrenarles un estilo propio."
+        style={{ marginTop: 16 }}
+      />
       {groups.list.length === 0 && <p className="hint">Todavía no agregaste ningún grupo.</p>}
       {groups.list.map((g) => (
         <div className="big" key={g.id}>

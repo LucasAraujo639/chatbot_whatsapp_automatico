@@ -1,4 +1,5 @@
 import ContactStyle from '../components/ContactStyle'
+import { SectionHeader } from '../components/Help'
 
 // Contactos de Instagram: a quiénes responde el bot. Instagram no deja buscar a alguien por @usuario,
 // así que se agregan desde la bandeja de Desconocidos cuando te escriben ("Agregar a contactos").
@@ -9,8 +10,15 @@ export default function InstagramContacts({ s, save, notify }) {
 
   return (
     <div className="card">
-      <h2>Contactos de Instagram a los que responde el bot</h2>
-      <p className="hint">Solo responde a los que estén activados. Para sumar a alguien, esperá a que te escriba: aparece en <b>Desconocidos</b> y desde ahí tocás <b>Agregar a contactos</b> (Instagram no permite buscar a una persona por su @usuario). Son independientes de los contactos de WhatsApp.</p>
+      <SectionHeader
+        title="Contactos de Instagram a los que responde el bot"
+        summary="Lista de personas de Instagram a las que el bot tiene permiso para contestar."
+        help={
+          <>
+            Solo responde a los que estén activados. Para sumar a alguien, esperá a que te escriba: aparece en <b>Desconocidos</b> y desde ahí tocás <b>Agregar a contactos</b> (Instagram no permite buscar a una persona por su @usuario). Son independientes de los contactos de WhatsApp.
+          </>
+        }
+      />
       {contacts.length === 0 && <p className="hint">No hay contactos todavía.</p>}
       {contacts.map((c) => (
         <div className={'big' + (c.ignored ? ' live' : '')} key={c.number}>
